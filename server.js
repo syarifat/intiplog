@@ -1,6 +1,7 @@
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createHash, timingSafeEqual } = require('node:crypto');
@@ -8,6 +9,9 @@ const { createHash, timingSafeEqual } = require('node:crypto');
 const HISTORY = '200';
 const MAX_STREAMS = 30;
 const MAX_LINE = 64 * 1024;
+const MAX_FAILURES = 10;
+const BLOCK_MS = 5 * 60 * 1000;
+const MAX_TRACKED = 10000;
 
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -111,6 +115,23 @@ function stream(source, res) {
   res.on('close', () => { clearInterval(ping); child.kill(); });
 }
 
+// Alamat pengunjung untuk membatasi percobaan login.
+function clientKey(req) {
+  const plain = (ip = '') => ip.trim().replace(/^::ffff:/i, '');
+  let ip = plain(req.socket.remoteAddress);
+  // Header ini bisa dipalsukan, jadi hanya dipercaya dari proxy di server yang sama,
+  // dan hanya isi terakhir, yaitu yang ditambahkan proxy itu.
+  if (ip === '::1' || ip.startsWith('127.')) {
+    const forwarded = plain((req.headers['x-forwarded-for'] || '').split(',').pop());
+    if (net.isIP(forwarded)) ip = forwarded;
+  }
+  if (!net.isIPv6(ip)) return ip;
+  // Satu pelanggan IPv6 biasanya memegang satu blok /64 penuh.
+  const [head, tail] = ip.split('::').map((part) => part.split(':').filter(Boolean));
+  const groups = tail ? [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail] : head;
+  return `${groups.slice(0, 4).join(':')}::/64`;
+}
+
 function createServer(config) {
   validateConfig(config);
   const hash = (s) => createHash('sha256').update(s).digest();
@@ -121,6 +142,19 @@ function createServer(config) {
     return timingSafeEqual(given, expected) && scheme.toLowerCase() === 'basic';
   };
   let streams = 0;
+  const failures = new Map();
+  const isBlocked = (key) => {
+    const entry = failures.get(key);
+    return Boolean(entry) && entry.count >= MAX_FAILURES && entry.until > Date.now();
+  };
+  const recordFailure = (key) => {
+    const old = failures.get(key);
+    const count = old && old.until > Date.now() ? old.count + 1 : 1;
+    failures.delete(key);
+    if (failures.size >= MAX_TRACKED) failures.delete(failures.keys().next().value);
+    failures.set(key, { count, until: Date.now() + BLOCK_MS });
+    if (count === MAX_FAILURES) console.error(`Login dari ${key} ditahan 5 menit setelah ${count} kali salah.`);
+  };
 
   return http.createServer((req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'");
@@ -131,7 +165,15 @@ function createServer(config) {
       res.end(body);
     };
 
+    const key = clientKey(req);
+    // Password yang benar pun ditolak selama ditahan, supaya tebakan tidak bisa diteruskan.
+    if (isBlocked(key)) {
+      res.setHeader('Retry-After', BLOCK_MS / 1000);
+      return send(429, 'Terlalu banyak percobaan login yang salah. Coba lagi dalam 5 menit.');
+    }
     if (!authorized(req.headers.authorization)) {
+      // Browser selalu mencoba tanpa password dulu, itu tidak dihitung.
+      if (req.headers.authorization) recordFailure(key);
       res.setHeader('WWW-Authenticate', 'Basic realm="intiplog", charset="UTF-8"');
       return send(401, 'Login dulu untuk melihat log.');
     }

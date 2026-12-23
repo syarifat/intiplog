@@ -8,6 +8,7 @@
 
 ![Node.js 18+](https://img.shields.io/badge/Node.js-18%2B-5a35c9)
 ![Tanpa dependency npm](https://img.shields.io/badge/dependency_npm-0-5a35c9)
+[![Versi terbaru](https://img.shields.io/github/v/release/syarifat/intiplog?label=versi&color=5a35c9)](https://github.com/syarifat/intiplog/releases)
 [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-5a35c9)](LICENSE)
 
 [Pasang](#pasang) · [Buka di browser](#buka-di-browser) · [Pakai di terminal](#pakai-di-terminal) · [Atur sumber log](#atur-sumber-log) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
@@ -31,7 +32,7 @@ Untuk melihat log, biasanya kamu harus masuk lewat SSH, mengingat nama service a
 - **Mudah dicari.** Filter teks, dan warna untuk method, kode HTTP, IP, dan durasi.
 - **Cepat dari keyboard.** Semua aksi utama punya [shortcut](#shortcut-keyboard).
 - **Tahan rotasi log.** Tetap mengikuti file setelah logrotate bekerja.
-- **Terkunci.** Wajib login, dan hanya log yang kamu daftarkan yang bisa dibuka.
+- **Terkunci.** Wajib login, tebakan password dibatasi, dan hanya log yang kamu daftarkan yang bisa dibuka.
 - **Ringan.** Hanya butuh Node.js, tanpa database dan tanpa `npm install`.
 - **Bisa di HP.** Tampilannya menyesuaikan layar kecil.
 
@@ -121,8 +122,11 @@ Taruh di dalam blok `server` yang sudah memakai HTTPS:
 location / {
     proxy_pass http://127.0.0.1:7070;
     proxy_http_version 1.1;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 }
 ```
+
+Jangan hilangkan baris `X-Forwarded-For`. Tanpa itu semua pengunjung terlihat berasal dari satu alamat, jadi satu orang yang salah login berkali-kali bisa membuat semua orang ikut ditahan.
 
 </details>
 
@@ -164,7 +168,24 @@ User itu jadi bisa membaca semua log sistem, dan juga config yang berisi passwor
 
 ## Atur sumber log
 
-Buka config:
+Tambah file log atau service systemd:
+
+```bash
+sudo intiplog add "Nginx error" /var/log/nginx/error.log
+sudo intiplog add Nginx nginx
+```
+
+Hapus dari daftar. Log aslinya tidak disentuh:
+
+```bash
+sudo intiplog remove Nginx
+```
+
+Setelah itu muat ulang halaman web.
+
+### Edit config langsung
+
+Untuk mengganti port, username, password, atau urutan sumber, buka config:
 
 ```bash
 sudo nano /etc/intiplog/config.json
@@ -217,15 +238,16 @@ Berlaku di versi web. Tombol versi terminal ada di [Pakai di terminal](#pakai-di
 Log bisa berisi alamat IP, token, atau data pengguna. Karena itu:
 
 - Service berjalan sebagai user `intiplog` dengan izin terbatas, bukan root.
+- Alamat yang 10 kali salah login ditahan selama 5 menit.
 - Browser hanya bisa meminta log yang terdaftar di config.
 - Config hanya bisa dibaca oleh root dan service intiplog. Password di dalamnya tersimpan sebagai teks biasa.
 
 > [!IMPORTANT]
-> intiplog tidak membatasi percobaan login. Kalau dibuka ke internet, pakai HTTPS dan password acak yang panjang. Lebih aman lagi lewat VPN.
+> Kalau dibuka ke internet, tetap pakai HTTPS dan password acak yang panjang. Lebih aman lagi lewat VPN.
 
 ## Update dan hapus
 
-Update dari folder `intiplog`. Config lama tidak diubah:
+Cek versi yang terpasang dengan `intiplog --version`, lalu bandingkan dengan [daftar rilis](https://github.com/syarifat/intiplog/releases). Update dari folder `intiplog`. Config lama tidak diubah:
 
 ```bash
 git pull
@@ -252,12 +274,30 @@ sudo journalctl -u intiplog -n 20
 </details>
 
 <details>
-<summary><b>Muncul "Permission denied" saat membuka file</b></summary>
+<summary><b>"Permission denied" atau "tidak punya izin membaca"</b></summary>
 
 User `intiplog` bisa membaca file milik grup `adm`. Untuk file lain, cek grup pemiliknya dengan `ls -l`, lalu tambahkan user ke grup itu. Contoh untuk grup `www-data`:
 
 ```bash
 sudo usermod -aG www-data intiplog
+sudo systemctl restart intiplog
+```
+
+Kalau grupnya `root`, jangan masukkan `intiplog` ke grup itu. Ubah grup filenya saja:
+
+```bash
+sudo chgrp adm /var/log/contoh.log
+sudo chmod 640 /var/log/contoh.log
+```
+
+</details>
+
+<details>
+<summary><b>Muncul "Terlalu banyak percobaan login yang salah"</b></summary>
+
+Tunggu 5 menit, atau langsung buka lagi dengan me-restart service:
+
+```bash
 sudo systemctl restart intiplog
 ```
 

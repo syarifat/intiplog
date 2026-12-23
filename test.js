@@ -33,6 +33,27 @@ test('semua alamat butuh login', async () => {
   assert.equal((await fetch(base, { headers: auth })).status, 200);
 });
 
+test('login yang salah berkali-kali ditahan per alamat', async () => {
+  const limited = createServer(config);
+  await new Promise((ok) => limited.listen(0, '127.0.0.1', ok));
+  const url = `http://127.0.0.1:${limited.address().port}/api/sources`;
+  const get = async (from, headers = {}) => (await fetch(url, { headers: { 'X-Forwarded-For': from, ...headers } })).status;
+  const wrong = { Authorization: 'Basic c2FsYWg6c2FsYWg=' };
+
+  for (let i = 0; i < 15; i++) assert.equal(await get('192.0.2.1'), 401); // tanpa password tidak dihitung
+  assert.equal(await get('192.0.2.1', auth), 200);
+  for (let i = 0; i < 10; i++) assert.equal(await get(`palsu-${i}, 192.0.2.1`, wrong), 401);
+  assert.equal(await get('192.0.2.1', wrong), 429);
+  assert.equal(await get('192.0.2.1', auth), 429);
+  assert.equal(await get('192.0.2.2', auth), 200);
+
+  for (let i = 0; i < 10; i++) await get(`2001:db8::${i + 1}`, wrong);
+  assert.equal(await get('2001:db8:0:0:ffff::9', auth), 429);
+  assert.equal(await get('2001:db8:0:1::1', auth), 200);
+  limited.close();
+  limited.closeAllConnections();
+});
+
 test('hanya sumber di config yang bisa dibuka', async () => {
   for (const url of ['/api/stream', '/api/stream?source=/etc/passwd', '/config.json', '/../config.json']) {
     assert.equal((await fetch(base + url, { headers: auth })).status, 404);
@@ -78,6 +99,29 @@ test('CLI menampilkan log dan membuang kode kontrol terminal', async () => {
   const unknown = spawnSync(process.execPath, [cli, 'ngawur'], { env, encoding: 'utf8' });
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /Toko/);
+});
+
+test('CLI menambah dan menghapus sumber tanpa merusak config', () => {
+  const conf = path.join(dir, 'edit.json');
+  fs.writeFileSync(conf, JSON.stringify(config), { mode: 0o640 });
+  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'cli.js'), ...args], { env: { ...process.env, INTIPLOG_CONFIG: conf }, encoding: 'utf8' });
+  const saved = () => JSON.parse(fs.readFileSync(conf, 'utf8'));
+
+  assert.equal(run('add', 'Nginx error', '/var/log/nginx/error.log').status, 0);
+  assert.equal(run('add', 'SSH', 'ssh*').status, 0);
+  assert.deepEqual(saved(), { ...config, sources: [...config.sources, { name: 'Nginx error', file: '/var/log/nginx/error.log' }, { name: 'SSH', unit: 'ssh*' }] });
+  assert.equal(fs.statSync(conf).mode & 0o777, 0o640);
+
+  const before = fs.readFileSync(conf, 'utf8');
+  for (const args of [['add', 'ssh', 'x'], ['add', 'Tanpa target'], ['add', 'a', 'b', 'c'], ['remove', 'ngawur'], ['remove']]) {
+    assert.equal(run(...args).status, 1, args.join(' '));
+  }
+  assert.equal(fs.readFileSync(conf, 'utf8'), before);
+
+  assert.equal(run('remove', 'ssh').status, 0);
+  assert.equal(run('remove', '2').status, 0);
+  assert.deepEqual(saved(), config);
+  assert.match(run('remove', 'App').stderr, /minimal berisi satu/);
 });
 
 test('membaca format journald', () => {
