@@ -1,0 +1,11 @@
+{
+  "host": "127.0.0.1",
+  "port": 7070,
+  "username": "admin",
+  "password": "",
+  "sources": [
+    { "name": "Seluruh sistem", "unit": "*" },
+    { "name": "SSH", "unit": "ssh*" },
+    { "name": "Cron", "unit": "cron*" }
+  ]
+}
