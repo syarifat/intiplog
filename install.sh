@@ -46,7 +46,7 @@ for group in systemd-journal adm; do
 done
 
 install -d -m 755 "$APP" "$APP/public"
-install -m 644 server.js cli.js package.json "$APP/"
+install -m 644 server.js cli.js notify.js package.json "$APP/"
 install -m 644 public/* "$APP/public/"
 
 printf '#!/bin/sh\nexec "%s" %s/cli.js "$@"\n' "$NODE" "$APP" > "$BIN"

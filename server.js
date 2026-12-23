@@ -5,6 +5,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createHash, timingSafeEqual } = require('node:crypto');
+const { sendMessage, createAlerts } = require('./notify.js');
 
 const HISTORY = '200';
 const MAX_STREAMS = 30;
@@ -28,6 +29,10 @@ function validateConfig(c) {
   if (typeof c.username !== 'string' || !c.username || c.username.includes(':')) fail('"username" wajib diisi dan tidak boleh memakai titik dua');
   if (typeof c.password !== 'string' || c.password.length < 12) fail('"password" minimal 12 karakter');
   if (!Array.isArray(c.sources) || !c.sources.length) fail('"sources" minimal berisi satu sumber log');
+  if (c.telegram !== undefined) {
+    if (!/^\d+:[\w-]+$/.test(c.telegram?.token)) fail('"telegram.token" bukan token bot yang benar');
+    if (!/^(-?\d+|@\w+)$/.test(c.telegram.chat_id)) fail('"telegram.chat_id" harus angka atau @namachannel');
+  }
   const names = new Set();
   for (const s of c.sources) {
     if (!s || typeof s.name !== 'string' || !s.name) fail('setiap sumber wajib punya "name"');
@@ -35,6 +40,8 @@ function validateConfig(c) {
     names.add(s.name);
     const unit = typeof s.unit === 'string' && s.unit !== '';
     const file = typeof s.file === 'string' && path.isAbsolute(s.file);
+    if (s.notify !== undefined && typeof s.notify !== 'boolean') fail(`"notify" di sumber "${s.name}" harus true atau false`);
+    if (s.notify && !c.telegram) fail(`sumber "${s.name}" memakai "notify", tapi "telegram" belum diatur`);
     if (unit === file) fail(`sumber "${s.name}" harus punya salah satu: "unit", atau "file" dengan path lengkap`);
   }
   return c;
@@ -42,9 +49,9 @@ function validateConfig(c) {
 
 const loadConfig = (file) => validateConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
 
-function command(source) {
-  if (source.file) return ['tail', ['-n', HISTORY, '-F', '--', source.file]];
-  const args = ['-f', '-n', HISTORY, '-o', 'json', '--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER'];
+function command(source, history = HISTORY) {
+  if (source.file) return ['tail', ['-n', history, '-F', '--', source.file]];
+  const args = ['-f', '-n', history, '-o', 'json', '--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER'];
   if (source.unit !== '*') args.push(`--unit=${source.unit}`);
   return ['journalctl', args];
 }
@@ -74,8 +81,8 @@ function parseJournalLine(line) {
 }
 
 // Mengikuti satu sumber log. Dipakai oleh web dan CLI.
-function follow(source, { onLines, onNotice, onEnd }) {
-  const [cmd, args] = command(source);
+function follow(source, { onLines, onNotice, onEnd, history }) {
+  const [cmd, args] = command(source, history);
   const parse = source.file ? parseFileLine : parseJournalLine;
   const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } });
 
@@ -201,6 +208,20 @@ function createServer(config) {
   });
 }
 
+function watchErrors(source, add) {
+  follow(source, {
+    history: '0',
+    onLines: (items) => {
+      for (const { level, app, text } of items) {
+        // Log intiplog sendiri dilewati supaya notifikasi yang gagal tidak memicu notifikasi baru.
+        if (level === 'error' && app !== 'intiplog') add(app ? `${app}: ${text}` : text);
+      }
+    },
+    onNotice: () => {},
+    onEnd: () => setTimeout(watchErrors, 5000, source, add),
+  });
+}
+
 if (require.main === module) {
   const file = process.argv[2] || path.join(__dirname, 'config.json');
   try {
@@ -208,6 +229,9 @@ if (require.main === module) {
     createServer(config)
       .on('error', (err) => { console.error(`Gagal membuka port: ${err.message}`); process.exit(1); })
       .listen(config.port, config.host, () => console.log(`intiplog jalan di http://${config.host}:${config.port}`));
+    for (const source of config.sources.filter((s) => s.notify)) {
+      watchErrors(source, createAlerts(source.name, (text) => sendMessage(config.telegram, text)));
+    }
   } catch (err) {
     console.error(`${file}: ${err.message}`);
     process.exit(1);

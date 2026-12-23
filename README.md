@@ -11,7 +11,7 @@
 [![Versi terbaru](https://img.shields.io/github/v/release/syarifat/intiplog?label=versi&color=5a35c9)](https://github.com/syarifat/intiplog/releases)
 [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-5a35c9)](LICENSE)
 
-[Pasang](#pasang) · [Buka di browser](#buka-di-browser) · [Pakai di terminal](#pakai-di-terminal) · [Atur sumber log](#atur-sumber-log) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
+[Pasang](#pasang) · [Buka di browser](#buka-di-browser) · [Pakai di terminal](#pakai-di-terminal) · [Atur sumber log](#atur-sumber-log) · [Notifikasi Telegram](#notifikasi-telegram) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
 
 <img src="docs/tampilan.jpg" alt="Tampilan intiplog: daftar sumber log di kiri, isi log di tengah, detail baris error di kanan">
 
@@ -31,6 +31,7 @@ Untuk melihat log, biasanya kamu harus masuk lewat SSH, mengingat nama service a
 - **Bergaya debugger.** Ada nomor baris, penanda error dan warning, serta panel detail untuk baris yang dipilih.
 - **Mudah dicari.** Filter teks, dan warna untuk method, kode HTTP, IP, dan durasi.
 - **Cepat dari keyboard.** Semua aksi utama punya [shortcut](#shortcut-keyboard).
+- **Notifikasi Telegram.** Dapat pesan saat ada error, dirangkum supaya tidak membanjiri HP.
 - **Tahan rotasi log.** Tetap mengikuti file setelah logrotate bekerja.
 - **Terkunci.** Wajib login, tebakan password dibatasi, dan hanya log yang kamu daftarkan yang bisa dibuka.
 - **Ringan.** Hanya butuh Node.js, tanpa database dan tanpa `npm install`.
@@ -162,7 +163,7 @@ Tambahkan user kamu ke grup berikut, lalu logout dan login lagi:
 sudo usermod -aG intiplog,systemd-journal,adm $USER
 ```
 
-User itu jadi bisa membaca semua log sistem, dan juga config yang berisi password web.
+User itu jadi bisa membaca semua log sistem, dan juga config yang berisi password web dan token bot Telegram.
 
 </details>
 
@@ -220,6 +221,34 @@ Terapkan perubahan:
 sudo systemctl restart intiplog
 ```
 
+## Notifikasi Telegram
+
+**1. Buat bot** lewat [@BotFather](https://t.me/BotFather) di Telegram, lalu salin tokennya.
+
+**2. Sambungkan bot.** Perintah ini akan memandu kamu, lalu mengirim pesan percobaan:
+
+```bash
+sudo intiplog telegram
+```
+
+**3. Pilih sumber yang mau dipantau.** Semua sumber awalnya tidak dipantau:
+
+```bash
+sudo intiplog notify "Nginx error" on
+```
+
+Ganti `on` dengan `off` untuk mematikannya.
+
+Cara kerjanya:
+
+- Error pertama dikirim dalam beberapa detik. Setelah itu, error dari sumber yang sama dirangkum paling sering setiap 5 menit.
+- Error yang hanya berbeda angka digabung, lengkap dengan jumlahnya.
+- Warning tidak dikirim.
+- Error yang muncul saat service intiplog mati atau sedang di-restart tidak dikirim.
+
+> [!NOTE]
+> Potongan baris error dikirim ke server Telegram. Jangan nyalakan untuk log yang berisi data rahasia.
+
 ## Shortcut keyboard
 
 Berlaku di versi web. Tombol versi terminal ada di [Pakai di terminal](#pakai-di-terminal).
@@ -240,7 +269,7 @@ Log bisa berisi alamat IP, token, atau data pengguna. Karena itu:
 - Service berjalan sebagai user `intiplog` dengan izin terbatas, bukan root.
 - Alamat yang 10 kali salah login ditahan selama 5 menit.
 - Browser hanya bisa meminta log yang terdaftar di config.
-- Config hanya bisa dibaca oleh root dan service intiplog. Password di dalamnya tersimpan sebagai teks biasa.
+- Config hanya bisa dibaca oleh root dan service intiplog. Password dan token bot Telegram di dalamnya tersimpan sebagai teks biasa.
 
 > [!IMPORTANT]
 > Kalau dibuka ke internet, tetap pakai HTTPS dan password acak yang panjang. Lebih aman lagi lewat VPN.
@@ -300,6 +329,19 @@ Tunggu 5 menit, atau langsung buka lagi dengan me-restart service:
 ```bash
 sudo systemctl restart intiplog
 ```
+
+</details>
+
+<details>
+<summary><b>Notifikasi Telegram tidak masuk</b></summary>
+
+Cek apakah ada pesan "Notifikasi gagal dikirim":
+
+```bash
+sudo journalctl -u intiplog -n 50
+```
+
+Kalau memakai grup, pastikan bot masih menjadi anggotanya. Untuk mengganti bot atau grup, jalankan lagi `sudo intiplog telegram`.
 
 </details>
 

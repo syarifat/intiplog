@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const { createAlerts } = require('./notify.js');
 const { createServer, validateConfig, command, parseFileLine, parseJournalLine } = require('./server.js');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'intiplog-'));
@@ -122,6 +123,44 @@ test('CLI menambah dan menghapus sumber tanpa merusak config', () => {
   assert.equal(run('remove', '2').status, 0);
   assert.deepEqual(saved(), config);
   assert.match(run('remove', 'App').stderr, /minimal berisi satu/);
+
+  assert.match(run('notify', 'App', 'on').stderr, /intiplog telegram/);
+  const bot = { token: '123:abc', chat_id: '-100' };
+  fs.writeFileSync(conf, JSON.stringify({ ...config, telegram: bot }));
+  assert.equal(run('notify', 'app', 'on').status, 0);
+  assert.deepEqual(saved(), { ...config, telegram: bot, sources: [{ ...config.sources[0], notify: true }] });
+  assert.equal(run('notify', 'app', 'mungkin').status, 1);
+  assert.equal(run('notify', 'app', 'off').status, 0);
+  assert.equal(saved().sources[0].notify, false);
+});
+
+test('notifikasi dirangkum, diberi jeda, dan dikirim ulang kalau gagal', async () => {
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const sent = [];
+  let broken = false;
+  const send = async (text) => { if (broken) throw new Error('sengaja gagal'); sent.push(text); };
+  const add = createAlerts('App', send, { collect: 20, interval: 200, retry: 50 });
+
+  add('timeout setelah 10 ms');
+  add('timeout setelah 25 ms');
+  for (let i = 0; i < 7; i++) add(`jenis ${'x'.repeat(i + 1)}`);
+  await wait(80);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^9 error di App/);
+  assert.match(sent[0], /timeout setelah 10 ms\n\(2 kali\)/);
+  assert.match(sent[0], /dan 3 error lainnya$/);
+
+  broken = true;
+  add('error saat jeda');
+  await wait(50);
+  assert.equal(sent.length, 1); // masih dalam jeda
+  await wait(120);
+  add('error saat jeda');
+  await wait(20);
+  broken = false;
+  await wait(150);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /^2 error di App/);
 });
 
 test('membaca format journald', () => {
@@ -147,6 +186,9 @@ test('menolak config yang salah', () => {
   bad({ password: '' });
   bad({ port: '7070' });
   bad({ sources: [] });
+  bad({ telegram: { token: 'salah', chat_id: '1' } });
+  bad({ telegram: { token: '1:a' } });
+  bad({ sources: [{ name: 'A', unit: 'a', notify: true }] });
   bad({ sources: [{ name: 'A', file: 'relatif.log' }] });
   bad({ sources: [{ name: 'A', file: '/a', unit: 'b' }] });
   bad({ sources: [{ name: 'A', unit: 'a' }, { name: 'A', unit: 'b' }] });

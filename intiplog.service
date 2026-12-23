@@ -5,6 +5,7 @@ After=network.target
 [Service]
 ExecStart=@NODE@ /opt/intiplog/server.js /etc/intiplog/config.json
 User=intiplog
+SyslogIdentifier=intiplog
 Restart=on-failure
 RestartSec=5
 
