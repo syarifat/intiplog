@@ -31,7 +31,7 @@ esac
 
 cd "$(dirname "$0")"
 
-NODE=$(command -v node) || die "Node.js belum terpasang. Lihat bagian Syarat di README."
+NODE=$(command -v node) || die "Node.js belum terpasang. Di Debian atau Ubuntu: sudo apt install nodejs"
 NODE=$(readlink -f "$NODE")
 "$NODE" -e 'process.exit(process.versions.node.split(".")[0] >= 18 ? 0 : 1)' \
   || die "butuh Node.js 18 atau lebih baru, yang terpasang $("$NODE" -v)."
