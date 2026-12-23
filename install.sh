@@ -7,6 +7,7 @@ APP=/opt/intiplog
 CONF_DIR=/etc/intiplog
 CONF=$CONF_DIR/config.json
 UNIT=/etc/systemd/system/intiplog.service
+BIN=/usr/local/bin/intiplog
 
 die() { echo "Gagal: $*" >&2; exit 1; }
 
@@ -17,9 +18,11 @@ case "${1:-install}" in
   install) ;;
   uninstall)
     systemctl disable --now intiplog 2>/dev/null || true
-    rm -rf "$UNIT" "$APP"
+    rm -rf "$UNIT" "$APP" "$BIN"
     systemctl daemon-reload
-    if id intiplog >/dev/null 2>&1; then userdel intiplog; fi
+    if id intiplog >/dev/null 2>&1; then userdel intiplog 2>/dev/null; fi
+    # userdel menyisakan grup kalau ada user lain di dalamnya.
+    if getent group intiplog >/dev/null; then groupdel intiplog; fi
     echo "intiplog sudah dihapus. Config masih ada di $CONF_DIR."
     echo "Hapus juga config-nya: sudo rm -r $CONF_DIR"
     exit 0 ;;
@@ -43,8 +46,11 @@ for group in systemd-journal adm; do
 done
 
 install -d -m 755 "$APP" "$APP/public"
-install -m 644 server.js "$APP/"
+install -m 644 server.js cli.js "$APP/"
 install -m 644 public/* "$APP/public/"
+
+printf '#!/bin/sh\nexec "%s" %s/cli.js "$@"\n' "$NODE" "$APP" > "$BIN"
+chmod 755 "$BIN"
 
 install -d -m 750 -g intiplog "$CONF_DIR"
 PASSWORD=
@@ -53,6 +59,9 @@ if [ ! -e "$CONF" ]; then
   install -m 640 -g intiplog /dev/null "$CONF"
   sed "s/\"password\": \"\"/\"password\": \"$PASSWORD\"/" config.example.json > "$CONF"
 fi
+
+# Nomor grup bisa berubah setelah pasang ulang.
+chgrp intiplog "$CONF"
 
 sed "s|@NODE@|$NODE|" intiplog.service > "$UNIT"
 chmod 644 "$UNIT"
@@ -72,3 +81,4 @@ if [ -n "$PASSWORD" ]; then
 else
   echo "Config lama tetap dipakai: $CONF"
 fi
+echo "Dari terminal: sudo intiplog"

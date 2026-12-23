@@ -4,6 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
 const { createServer, validateConfig, command, parseFileLine, parseJournalLine } = require('./server.js');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'intiplog-'));
@@ -54,6 +55,29 @@ test('mengirim baris lama, lalu baris baru secara realtime', async () => {
   fs.appendFileSync(file, 'ERROR baris baru\n');
   await until('{"text":"ERROR baris baru","level":"error"}');
   stop.abort();
+});
+
+test('CLI menampilkan log dan membuang kode kontrol terminal', async () => {
+  const conf = path.join(dir, 'config.json');
+  const log = path.join(dir, 'cli.log');
+  fs.writeFileSync(log, 'lama \x1b]0;judul palsu\x07\x1b[2Jselesai\n');
+  fs.writeFileSync(conf, JSON.stringify({ ...config, sources: [{ name: 'Toko', file: log }] }));
+  const env = { ...process.env, INTIPLOG_CONFIG: conf };
+  const cli = path.join(__dirname, 'cli.js');
+
+  const child = spawn(process.execPath, [cli, 'toko'], { env });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  const until = async (text) => { while (!out.includes(text)) await new Promise((ok) => setTimeout(ok, 20)); };
+  await until('selesai');
+  assert.ok(!/[\x00-\x08\x0b-\x1f]/.test(out));
+  fs.appendFileSync(log, 'baris baru\n');
+  await until('baris baru');
+  child.kill();
+
+  const unknown = spawnSync(process.execPath, [cli, 'ngawur'], { env, encoding: 'utf8' });
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /Toko/);
 });
 
 test('membaca format journald', () => {

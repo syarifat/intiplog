@@ -4,13 +4,13 @@
 
 # intiplog
 
-**Intip log server Linux secara realtime, langsung dari browser.**
+**Intip log server Linux secara realtime, dari browser atau terminal.**
 
 ![Node.js 18+](https://img.shields.io/badge/Node.js-18%2B-5a35c9)
 ![Tanpa dependency npm](https://img.shields.io/badge/dependency_npm-0-5a35c9)
 [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-5a35c9)](LICENSE)
 
-[Pasang](#pasang) · [Buka di browser](#buka-di-browser) · [Atur sumber log](#atur-sumber-log) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
+[Pasang](#pasang) · [Buka di browser](#buka-di-browser) · [Pakai di terminal](#pakai-di-terminal) · [Atur sumber log](#atur-sumber-log) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
 
 <img src="docs/tampilan.jpg" alt="Tampilan intiplog: daftar sumber log di kiri, isi log di tengah, detail baris error di kanan">
 
@@ -25,6 +25,7 @@ Untuk melihat log, biasanya kamu harus masuk lewat SSH, mengingat nama service a
 <img src="docs/hp.jpg" alt="Tampilan intiplog di HP" width="220" align="right">
 
 - **Realtime.** 200 baris terakhir tampil dulu, lalu baris baru langsung menyusul.
+- **Web dan terminal.** Buka lewat browser, atau ketik `intiplog` di server.
 - **Dua jenis sumber.** Bisa membaca log service systemd (journald) dan file log biasa.
 - **Bergaya debugger.** Ada nomor baris, penanda error dan warning, serta panel detail untuk baris yang dipilih.
 - **Mudah dicari.** Filter teks, dan warna untuk method, kode HTTP, IP, dan durasi.
@@ -60,6 +61,7 @@ sudo ./install.sh
 intiplog jalan di http://127.0.0.1:7070
 Username : admin
 Password : (password acak)
+Dari terminal: sudo intiplog
 ```
 
 Kalau lupa, lihat lagi di `/etc/intiplog/config.json`.
@@ -124,6 +126,42 @@ location / {
 
 </details>
 
+## Pakai di terminal
+
+Perintah `intiplog` ikut terpasang dan memakai sumber log yang sama dengan versi web:
+
+```bash
+sudo intiplog
+```
+
+Pilih sumber dengan menekan nomornya, atau langsung buka dengan nomor atau nama:
+
+```bash
+sudo intiplog 2
+sudo intiplog "Nginx error"
+```
+
+Saat log terbuka, tekan <kbd>1</kbd> sampai <kbd>9</kbd> untuk pindah sumber, <kbd>/</kbd> untuk filter, <kbd>P</kbd> untuk jeda, <kbd>C</kbd> untuk membersihkan layar, dan <kbd>Q</kbd> untuk keluar. Untuk menghapus filter, tekan <kbd>/</kbd> lalu <kbd>Enter</kbd>.
+
+Hasilnya juga bisa disambung ke perintah lain:
+
+```bash
+sudo intiplog "Nginx error" | grep timeout
+```
+
+<details>
+<summary>Pakai tanpa sudo</summary>
+
+Tambahkan user kamu ke grup berikut, lalu logout dan login lagi:
+
+```bash
+sudo usermod -aG intiplog,systemd-journal,adm $USER
+```
+
+User itu jadi bisa membaca semua log sistem, dan juga config yang berisi password web.
+
+</details>
+
 ## Atur sumber log
 
 Buka config:
@@ -162,6 +200,8 @@ sudo systemctl restart intiplog
 ```
 
 ## Shortcut keyboard
+
+Berlaku di versi web. Tombol versi terminal ada di [Pakai di terminal](#pakai-di-terminal).
 
 | Tombol | Fungsi |
 |---|---|
@@ -241,6 +281,7 @@ Perpindahan ke file baru bisa makan beberapa detik. Baris yang masuk selama itu 
 
 ```
 journalctl -f / tail -F  →  server.js  →  Server-Sent Events  →  browser
+                         →  cli.js     →  terminal
 ```
 
 Untuk menjalankannya di komputer sendiri, isi dulu `password` di `config.json`:
@@ -248,6 +289,12 @@ Untuk menjalankannya di komputer sendiri, isi dulu `password` di `config.json`:
 ```bash
 cp config.example.json config.json
 node server.js
+```
+
+Versi terminalnya:
+
+```bash
+INTIPLOG_CONFIG=config.json node cli.js
 ```
 
 Jalankan test:

@@ -36,6 +36,8 @@ function validateConfig(c) {
   return c;
 }
 
+const loadConfig = (file) => validateConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
+
 function command(source) {
   if (source.file) return ['tail', ['-n', HISTORY, '-F', '--', source.file]];
   const args = ['-f', '-n', HISTORY, '-o', 'json', '--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER'];
@@ -67,17 +69,11 @@ function parseJournalLine(line) {
   return { time: Math.floor(Number(e.__REALTIME_TIMESTAMP) / 1000), app: e.SYSLOG_IDENTIFIER, text, level };
 }
 
-function stream(source, res) {
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'X-Accel-Buffering': 'no',
-  });
-  res.write('retry: 5000\n\n');
-
+// Mengikuti satu sumber log. Dipakai oleh web dan CLI.
+function follow(source, { onLines, onNotice, onEnd }) {
   const [cmd, args] = command(source);
   const parse = source.file ? parseFileLine : parseJournalLine;
   const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } });
-  const notice = (text) => res.write(`event: notice\ndata: ${JSON.stringify(text)}\n\n`);
 
   let rest = '';
   child.stdout.setEncoding('utf8');
@@ -85,16 +81,31 @@ function stream(source, res) {
     const lines = (rest + chunk).split('\n');
     rest = lines.pop();
     if (rest.length > MAX_LINE) { lines.push(rest); rest = ''; }
-    if (!lines.length) return;
-    if (!res.write(`data: ${JSON.stringify(lines.map(parse))}\n\n`)) {
-      child.stdout.pause();
-      res.once('drain', () => child.stdout.resume());
-    }
+    if (lines.length) onLines(lines.map(parse));
   });
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (text) => notice(text.trim()));
-  child.on('error', (err) => { notice(`${cmd} tidak bisa dijalankan: ${err.message}`); res.end(); });
-  child.on('close', () => res.end());
+  child.stderr.on('data', (text) => onNotice(text.trim()));
+  child.on('error', (err) => onNotice(`${cmd} tidak bisa dijalankan: ${err.message}`));
+  child.on('close', onEnd);
+  return child;
+}
+
+function stream(source, res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'X-Accel-Buffering': 'no',
+  });
+  res.write('retry: 5000\n\n');
+
+  const child = follow(source, {
+    onLines: (items) => {
+      if (res.write(`data: ${JSON.stringify(items)}\n\n`)) return;
+      child.stdout.pause();
+      res.once('drain', () => child.stdout.resume());
+    },
+    onNotice: (text) => res.write(`event: notice\ndata: ${JSON.stringify(text)}\n\n`),
+    onEnd: () => res.end(),
+  });
 
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
   res.on('close', () => { clearInterval(ping); child.kill(); });
@@ -151,7 +162,7 @@ function createServer(config) {
 if (require.main === module) {
   const file = process.argv[2] || path.join(__dirname, 'config.json');
   try {
-    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const config = loadConfig(file);
     createServer(config)
       .on('error', (err) => { console.error(`Gagal membuka port: ${err.message}`); process.exit(1); })
       .listen(config.port, config.host, () => console.log(`intiplog jalan di http://${config.host}:${config.port}`));
@@ -161,4 +172,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { createServer, validateConfig, command, parseFileLine, parseJournalLine };
+module.exports = { createServer, validateConfig, loadConfig, follow, command, parseFileLine, parseJournalLine };
