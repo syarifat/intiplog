@@ -12,10 +12,15 @@ let paused = false;
 let scheduled = false;
 let following = true;
 let connected = false;
+let selected = null;
+let lastNumber = 0;
+let counts = { error: 0, warn: 0 };
+let arrivals = [];
+let liveSince = Infinity;
 
 function setStatus(text, problem = false) {
   $('status').textContent = text;
-  $('status').classList.toggle('problem', problem);
+  document.querySelector('footer').classList.toggle('problem', problem);
 }
 
 function span(className, text) {
@@ -25,28 +30,107 @@ function span(className, text) {
   return el;
 }
 
-function matches(row) {
-  return row.textContent.toLowerCase().includes($('filter').value.toLowerCase());
+const clock = (time) => new Date(time).toLocaleTimeString('en-GB');
+
+function matches({ time, app, text, level }) {
+  const line = [time && clock(time), level, app && `${app}:`, text].filter(Boolean).join(' ');
+  return line.toLowerCase().includes($('filter').value.toLowerCase());
 }
 
-function makeRow({ time, app, text, level, notice }) {
+const TOKENS = /\b(?<method>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b|\b(?<ip>\d{1,3}(?:\.\d{1,3}){3})\b|\b(?<duration>\d+(?:\.\d+)?ms)\b|(?<= )(?<code>[1-5]\d\d)(?= |$)/g;
+
+function highlight(text) {
+  const parts = [];
+  let end = 0;
+  let isRequest = false;
+  for (const match of text.matchAll(TOKENS)) {
+    let [type] = Object.entries(match.groups).find(([, value]) => value);
+    if (type === 'method') isRequest = true;
+    // Angka tiga digit baru dianggap kode HTTP kalau barisnya memang request.
+    if (type === 'code') {
+      if (!isRequest) continue;
+      type = match[0] < '400' ? 'good' : 'bad';
+    }
+    parts.push(text.slice(end, match.index), span(type, match[0]));
+    end = match.index + match[0].length;
+  }
+  parts.push(text.slice(end));
+  return parts;
+}
+
+function makeRow(item) {
+  const { time, app, text, level, notice } = item;
   const row = document.createElement('div');
+  row.item = item;
   row.className = notice ? 'notice' : level;
+  const mark = span('mark', '');
+  if (level) {
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', level);
+    counts[level]++;
+  }
+  if (!notice) item.number = ++lastNumber;
+  row.append(mark, span('number', item.number ?? ''));
   if (time) {
-    const date = new Date(time);
     const el = document.createElement('time');
-    el.dateTime = date.toISOString();
-    el.title = date.toLocaleString('id-ID');
-    el.textContent = date.toLocaleTimeString('en-GB');
+    el.dateTime = new Date(time).toISOString();
+    el.textContent = clock(time);
     row.append(el);
   }
-  row.append(span('level', notice ? 'info' : level));
   const body = span('text', '');
   if (app) body.append(span('app', `${app}: `));
-  body.append(text);
+  body.append(...highlight(text));
   row.append(body);
-  row.hidden = !matches(row);
+  row.hidden = !matches(item);
   return row;
+}
+
+function updateCounts() {
+  $('errors').textContent = `${counts.error} error`;
+  $('warnings').textContent = `${counts.warn} warning`;
+  $('total').textContent = `${lines.children.length} baris`;
+}
+
+function updateRate() {
+  const now = Date.now();
+  const since = Math.max(liveSince, now - 10000);
+  arrivals = arrivals.filter((a) => a.at >= since);
+  const seconds = (now - since) / 1000;
+  const perSecond = seconds > 0 ? arrivals.reduce((sum, a) => sum + a.count, 0) / Math.max(seconds, 1) : 0;
+  $('rate').textContent = `${perSecond.toLocaleString('id-ID', { maximumFractionDigits: 1 })} baris/detik`;
+}
+
+function select(row) {
+  if (selected) selected.classList.remove('selected');
+  selected = row;
+  $('detail').hidden = !row;
+  if (!row) return;
+  row.classList.add('selected');
+  following = false;
+  $('latest').hidden = false;
+  const { number, time, level, app, text } = row.item;
+  $('detail-title').textContent = number ? `Baris ${number}` : 'Pesan intiplog';
+  const info = [['waktu', time && new Date(time).toLocaleString('id-ID')], ['level', level], ['aplikasi', app], ['sumber', source.name]];
+  $('detail-info').replaceChildren(...info.filter(([, value]) => value).flatMap(([label, value]) => {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = label;
+    dd.textContent = value;
+    return [dt, dd];
+  }));
+  $('detail-text').textContent = text;
+  $('copy').textContent = 'Salin baris';
+  row.scrollIntoView({ block: 'nearest' });
+}
+
+function moveSelection(step) {
+  let row = selected?.isConnected ? selected : null;
+  if (row) {
+    do row = step > 0 ? row.nextElementSibling : row.previousElementSibling; while (row?.hidden);
+  } else {
+    row = [...lines.children].findLast((r) => !r.hidden);
+  }
+  if (row) select(row);
 }
 
 function updateEmpty() {
@@ -67,18 +151,24 @@ function scrollToLatest() {
 function draw() {
   scheduled = false;
   if (paused) {
-    $('pause').textContent = waiting.length ? `Lanjutkan (${waiting.length} baris baru)` : 'Lanjutkan';
+    $('pause-label').textContent = waiting.length ? `Lanjutkan (${waiting.length} baris baru)` : 'Lanjutkan';
     return;
   }
   lines.append(...waiting.map(makeRow));
   waiting = [];
-  while (lines.children.length > MAX_ROWS) lines.firstChild.remove();
+  while (lines.children.length > MAX_ROWS) {
+    const { level } = lines.firstChild.item;
+    if (level) counts[level]--;
+    lines.firstChild.remove();
+  }
+  updateCounts();
   updateEmpty();
   if (following) scrollToLatest();
 }
 
 function add(items) {
   waiting.push(...items);
+  arrivals.push({ at: Date.now(), count: items.length });
   if (waiting.length > MAX_ROWS) waiting = waiting.slice(-MAX_ROWS);
   if (!scheduled) { scheduled = true; requestAnimationFrame(draw); }
 }
@@ -86,13 +176,16 @@ function add(items) {
 function setPaused(value) {
   paused = value;
   $('pause').setAttribute('aria-pressed', String(value));
-  if (!value) $('pause').textContent = 'Jeda';
+  if (!value) $('pause-label').textContent = 'Jeda';
   draw();
 }
 
 function clearScreen() {
   waiting = [];
+  select(null);
   lines.replaceChildren();
+  counts = { error: 0, warn: 0 };
+  updateCounts();
   updateEmpty();
   if (paused) draw();
   scrollToLatest();
@@ -103,8 +196,10 @@ function open(next) {
   source = next;
   connected = false;
   let opened = false;
-  setPaused(false);
+  lastNumber = 0;
+  liveSince = Infinity;
   clearScreen();
+  setPaused(false);
   $('name').textContent = next.name;
   document.title = `${next.name} | intiplog`;
   location.hash = encodeURIComponent(next.name);
@@ -117,7 +212,8 @@ function open(next) {
   events = new EventSource(`${location.origin}/api/stream?source=${encodeURIComponent(next.name)}`);
   events.onopen = () => {
     connected = true;
-    setStatus('Tersambung, log mengalir langsung');
+    liveSince = Date.now() + 1000; // riwayat awal tidak dihitung sebagai baris per detik
+    setStatus('Tersambung');
     if (opened) add([{ notice: true, text: 'Tersambung lagi. 200 baris terakhir ditampilkan ulang.' }]);
     opened = true;
     updateEmpty();
@@ -132,37 +228,79 @@ function open(next) {
 }
 
 paper.addEventListener('scroll', () => {
-  following = paper.scrollHeight - paper.scrollTop - paper.clientHeight < 40;
+  following = paper.scrollHeight - paper.scrollTop - paper.clientHeight < 40 && !selected;
   $('latest').hidden = following;
 });
 new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(paper);
-$('latest').addEventListener('click', () => { scrollToLatest(); paper.focus(); });
+lines.addEventListener('click', (e) => {
+  const row = e.target.closest('#lines > div');
+  if (row && getSelection().isCollapsed) select(row === selected ? null : row);
+});
+$('latest').addEventListener('click', () => { select(null); scrollToLatest(); paper.focus(); });
+$('detail-close').addEventListener('click', () => { select(null); paper.focus(); });
+$('copy').addEventListener('click', () => {
+  // navigator.clipboard tidak tersedia di http://ip-server, jadi pakai seleksi biasa.
+  getSelection().selectAllChildren($('detail-text'));
+  const copied = document.execCommand('copy');
+  if (copied) getSelection().removeAllRanges();
+  $('copy').textContent = copied ? 'Baris disalin' : 'Tekan Ctrl+C untuk menyalin';
+});
 $('pause').addEventListener('click', () => setPaused(!paused));
 $('clear').addEventListener('click', clearScreen);
 $('filter').addEventListener('input', () => {
-  for (const row of lines.children) row.hidden = !matches(row);
+  for (const row of lines.children) row.hidden = !matches(row.item);
   updateEmpty();
   if (following) scrollToLatest();
 });
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') {
+    if (e.target === $('filter')) paper.focus();
+    else select(null);
+    return;
+  }
+  if (e.target === $('filter')) return;
+  const key = e.key.toLowerCase();
+  if (key === 'p') $('pause').click();
+  else if (key === 'c') $('clear').click();
+  else if (key === '/') $('filter').focus();
+  else if (key === 'arrowdown') moveSelection(1);
+  else if (key === 'arrowup') moveSelection(-1);
+  else if (/^[1-9]$/.test(key)) $('sources').querySelectorAll('button')[key - 1]?.click();
+  else return;
+  e.preventDefault();
+});
+
+setInterval(updateRate, 1000);
 
 (async () => {
   try {
     const res = await fetch(`${location.origin}/api/sources`);
     if (!res.ok) throw new Error(await res.text());
     const sources = await res.json();
-    for (const item of sources) {
+    for (const [index, item] of sources.entries()) {
       const li = document.createElement('li');
       const button = document.createElement('button');
       const detail = document.createElement('small');
       button.type = 'button';
       button.dataset.name = item.name;
       detail.textContent = item.detail;
-      button.append(item.name, detail);
+      button.append(span('', item.name));
+      if (index < 9) {
+        const kbd = document.createElement('kbd');
+        kbd.textContent = index + 1;
+        button.append(kbd);
+        button.setAttribute('aria-keyshortcuts', index + 1);
+      }
+      button.append(detail);
       button.addEventListener('click', () => { if (item !== source) open(item); });
       li.append(button);
       $('sources').append(li);
     }
-    open(sources.find((s) => `#${encodeURIComponent(s.name)}` === location.hash) || sources[0]);
+    const fromAddress = () => sources.find((s) => `#${encodeURIComponent(s.name)}` === location.hash) || sources[0];
+    window.addEventListener('hashchange', () => { if (fromAddress() !== source) open(fromAddress()); });
+    open(fromAddress());
   } catch (err) {
     $('name').textContent = 'Sumber log tidak bisa dimuat';
     setStatus(`${err.message}. Cek service intiplog, lalu muat ulang halaman.`, true);

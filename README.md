@@ -1,29 +1,52 @@
+<div align="center">
+
+<img src="public/logo.svg" alt="Logo intiplog: maskot ungu mengintip dari balik kertas log" width="128">
+
 # intiplog
 
-Lihat log server Linux secara realtime lewat browser. Dibuat dengan Node.js tanpa dependency npm.
+**Intip log server Linux secara realtime, langsung dari browser.**
 
-![Tampilan intiplog](docs/tampilan.jpg)
+![Node.js 18+](https://img.shields.io/badge/Node.js-18%2B-5a35c9)
+![Tanpa dependency npm](https://img.shields.io/badge/dependency_npm-0-5a35c9)
+[![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-5a35c9)](LICENSE)
 
-- Membaca log service systemd (journald) dan file log biasa
-- Menampilkan 200 baris terakhir, lalu baris baru langsung muncul
-- Filter teks, jeda, dan warna untuk error dan warning
-- Tetap mengikuti file setelah log dirotasi
-- Wajib login, dan hanya sumber yang didaftarkan di config yang bisa dibuka
+[Pasang](#pasang) · [Buka di browser](#buka-di-browser) · [Atur sumber log](#atur-sumber-log) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
 
-## Syarat
+<img src="docs/tampilan.jpg" alt="Tampilan intiplog: daftar sumber log di kiri, isi log di tengah, detail baris error di kanan">
 
-- Linux dengan systemd (Debian, Ubuntu, dan sejenisnya)
-- Node.js 18 atau lebih baru, terpasang untuk seluruh sistem (bukan lewat nvm)
+</div>
 
-Di Debian 12 ke atas atau Ubuntu 24.04 ke atas:
+## Kenapa intiplog?
+
+Untuk melihat log, biasanya kamu harus masuk lewat SSH, mengingat nama service atau letak filenya, lalu menjalankan `journalctl -f` atau `tail -f`. Dengan intiplog, kamu cukup buka browser dan pilih log yang mau dilihat.
+
+## Fitur
+
+<img src="docs/hp.jpg" alt="Tampilan intiplog di HP" width="220" align="right">
+
+- **Realtime.** 200 baris terakhir tampil dulu, lalu baris baru langsung menyusul.
+- **Dua jenis sumber.** Bisa membaca log service systemd (journald) dan file log biasa.
+- **Bergaya debugger.** Ada nomor baris, penanda error dan warning, serta panel detail untuk baris yang dipilih.
+- **Mudah dicari.** Filter teks, dan warna untuk method, kode HTTP, IP, dan durasi.
+- **Cepat dari keyboard.** Semua aksi utama punya [shortcut](#shortcut-keyboard).
+- **Tahan rotasi log.** Tetap mengikuti file setelah logrotate bekerja.
+- **Terkunci.** Wajib login, dan hanya log yang kamu daftarkan yang bisa dibuka.
+- **Ringan.** Hanya butuh Node.js, tanpa database dan tanpa `npm install`.
+- **Bisa di HP.** Tampilannya menyesuaikan layar kecil.
+
+<br clear="right">
+
+## Pasang
+
+**1. Siapkan server.** Kamu butuh Linux dengan systemd dan Node.js 18 atau lebih baru. Di Debian 12 ke atas atau Ubuntu 24.04 ke atas:
 
 ```bash
 sudo apt install git nodejs
 ```
 
-Untuk versi yang lebih lama, ikuti panduan di [nodejs.org](https://nodejs.org/en/download).
+Untuk versi yang lebih lama, ikuti panduan di [nodejs.org](https://nodejs.org/en/download). Node.js harus terpasang untuk seluruh sistem, bukan lewat nvm.
 
-## Pasang
+**2. Pasang intiplog.**
 
 ```bash
 git clone https://github.com/syarifat/intiplog.git
@@ -31,27 +54,53 @@ cd intiplog
 sudo ./install.sh
 ```
 
-Username dan password akan muncul di akhir instalasi. Password juga tersimpan di `/etc/intiplog/config.json`.
+**3. Catat username dan password** yang muncul di akhir instalasi:
+
+```
+intiplog jalan di http://127.0.0.1:7070
+Username : admin
+Password : (password acak)
+```
+
+Kalau lupa, lihat lagi di `/etc/intiplog/config.json`.
 
 ## Buka di browser
 
-Secara default intiplog hanya bisa dibuka dari server itu sendiri. Dari laptop, buat tunnel SSH:
+Supaya aman, intiplog awalnya hanya bisa dibuka dari server itu sendiri. Pilih cara yang cocok:
+
+| Cara | Cocok untuk |
+|---|---|
+| [Tunnel SSH](#tunnel-ssh) | Dipakai sendiri, tanpa mengubah config |
+| [Jaringan lokal](#jaringan-lokal) | Server di rumah atau kantor |
+| [Domain dengan HTTPS](#domain-dengan-https) | Diakses dari internet |
+
+### Tunnel SSH
+
+Jalankan di laptop, lalu buka <http://127.0.0.1:7070>:
 
 ```bash
 ssh -L 7070:127.0.0.1:7070 user@ip-server
 ```
 
-Lalu buka <http://127.0.0.1:7070>.
+### Jaringan lokal
 
-### Buka dari jaringan lokal
+Ubah `host` di `/etc/intiplog/config.json` menjadi `"0.0.0.0"`, lalu restart:
 
-Ubah `host` di `/etc/intiplog/config.json` menjadi `"0.0.0.0"`, lalu restart service. Setelah itu buka `http://ip-server:7070`.
+```bash
+sudo systemctl restart intiplog
+```
 
-Tanpa HTTPS, password dan isi log lewat di jaringan tanpa enkripsi. Lakukan ini hanya di jaringan yang kamu percaya.
+Setelah itu buka `http://ip-server:7070`.
 
-### Buka dari internet
+> [!WARNING]
+> Tanpa HTTPS, password dan isi log lewat di jaringan tanpa enkripsi. Lakukan ini hanya di jaringan yang kamu percaya.
 
-Biarkan `host` tetap `127.0.0.1`, lalu pasang HTTPS di depannya. Contoh Caddy, dengan sertifikat otomatis:
+### Domain dengan HTTPS
+
+Biarkan `host` tetap `"127.0.0.1"`, lalu pasang Caddy atau Nginx di depannya.
+
+<details>
+<summary>Contoh Caddy (sertifikat otomatis)</summary>
 
 ```
 log.domainkamu.com {
@@ -59,7 +108,12 @@ log.domainkamu.com {
 }
 ```
 
-Contoh Nginx, di dalam blok `server` yang sudah memakai HTTPS:
+</details>
+
+<details>
+<summary>Contoh Nginx</summary>
+
+Taruh di dalam blok `server` yang sudah memakai HTTPS:
 
 ```nginx
 location / {
@@ -68,15 +122,17 @@ location / {
 }
 ```
 
-intiplog tidak membatasi percobaan login. Pakai password acak yang panjang, atau lebih aman lagi, akses lewat VPN.
+</details>
 
 ## Atur sumber log
 
-Edit config:
+Buka config:
 
 ```bash
 sudo nano /etc/intiplog/config.json
 ```
+
+Contoh isinya:
 
 ```json
 {
@@ -92,12 +148,12 @@ sudo nano /etc/intiplog/config.json
 }
 ```
 
-Setiap sumber punya `name` dan salah satu dari:
+Setiap sumber butuh `name`, ditambah salah satu dari:
 
-| Isian | Keterangan |
-|---|---|
-| `unit` | Nama service systemd. `"*"` berarti semua log sistem, dan pola seperti `"ssh*"` juga bisa |
-| `file` | Path lengkap ke file log |
+| Isian | Untuk | Contoh |
+|---|---|---|
+| `unit` | Service systemd | `"nginx"`, `"ssh*"`, atau `"*"` untuk semua log sistem |
+| `file` | File log, dengan path lengkap | `"/var/log/nginx/error.log"` |
 
 Terapkan perubahan:
 
@@ -105,48 +161,101 @@ Terapkan perubahan:
 sudo systemctl restart intiplog
 ```
 
-## Update
+## Shortcut keyboard
+
+| Tombol | Fungsi |
+|---|---|
+| <kbd>1</kbd> sampai <kbd>9</kbd> | Pindah sumber log |
+| <kbd>/</kbd> | Filter baris |
+| <kbd>P</kbd> | Jeda atau lanjutkan |
+| <kbd>C</kbd> | Bersihkan layar (file log tidak dihapus) |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Pilih baris dan lihat detailnya |
+| <kbd>Esc</kbd> | Tutup detail, atau keluar dari kolom filter |
+
+## Keamanan
+
+Log bisa berisi alamat IP, token, atau data pengguna. Karena itu:
+
+- Service berjalan sebagai user `intiplog` dengan izin terbatas, bukan root.
+- Browser hanya bisa meminta log yang terdaftar di config.
+- Config hanya bisa dibaca oleh root dan service intiplog. Password di dalamnya tersimpan sebagai teks biasa.
+
+> [!IMPORTANT]
+> intiplog tidak membatasi percobaan login. Kalau dibuka ke internet, pakai HTTPS dan password acak yang panjang. Lebih aman lagi lewat VPN.
+
+## Update dan hapus
+
+Update dari folder `intiplog`. Config lama tidak diubah:
 
 ```bash
 git pull
 sudo ./install.sh
 ```
 
-Config lama tidak diubah.
-
-## Hapus
+Hapus. Config di `/etc/intiplog` sengaja disisakan:
 
 ```bash
 sudo ./install.sh uninstall
 ```
 
-Config di `/etc/intiplog` sengaja tidak ikut dihapus.
-
 ## Kalau ada masalah
 
-**Service tidak jalan.** Lihat pesannya:
+<details>
+<summary><b>Service tidak jalan</b></summary>
+
+Lihat pesan error-nya:
 
 ```bash
 sudo journalctl -u intiplog -n 20
 ```
 
-**Muncul "Permission denied" saat membuka file.** Service berjalan sebagai user `intiplog`, yang bisa membaca file milik grup `adm`. Cek grup pemilik file dengan `ls -l`, lalu tambahkan user ke grup itu. Contoh untuk grup `www-data`:
+</details>
+
+<details>
+<summary><b>Muncul "Permission denied" saat membuka file</b></summary>
+
+User `intiplog` bisa membaca file milik grup `adm`. Untuk file lain, cek grup pemiliknya dengan `ls -l`, lalu tambahkan user ke grup itu. Contoh untuk grup `www-data`:
 
 ```bash
 sudo usermod -aG www-data intiplog
 sudo systemctl restart intiplog
 ```
 
-**File di `/tmp` tidak ditemukan.** Service memakai `/tmp` terpisah. Pindahkan log ke `/var/log`.
+</details>
 
-**Baris telat muncul setelah log dirotasi.** Perpindahan ke file baru bisa makan beberapa detik. Baris yang masuk selama itu tetap ditampilkan.
+<details>
+<summary><b>File di <code>/tmp</code> tidak ditemukan</b></summary>
 
-## Pengembangan
+Service memakai `/tmp` terpisah. Pindahkan log ke `/var/log`.
+
+</details>
+
+<details>
+<summary><b>Baris telat muncul setelah log dirotasi</b></summary>
+
+Perpindahan ke file baru bisa makan beberapa detik. Baris yang masuk selama itu tetap ditampilkan.
+
+</details>
+
+## Cara kerja
+
+```
+journalctl -f / tail -F  →  server.js  →  Server-Sent Events  →  browser
+```
+
+Untuk menjalankannya di komputer sendiri, isi dulu `password` di `config.json`:
 
 ```bash
-cp config.example.json config.json   # lalu isi password
+cp config.example.json config.json
 node server.js
+```
+
+Jalankan test:
+
+```bash
 node --test test.js
 ```
 
-Lisensi: [MIT](LICENSE)
+## Lisensi
+
+[MIT](LICENSE)

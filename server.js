@@ -13,6 +13,7 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/logo.svg': ['logo.svg', 'image/svg+xml'],
 };
 
 function validateConfig(c) {
@@ -111,7 +112,7 @@ function createServer(config) {
   let streams = 0;
 
   return http.createServer((req, res) => {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     const send = (status, body, type = 'text/plain; charset=utf-8') => {

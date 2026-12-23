@@ -3,32 +3,48 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
   <title>intiplog</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23173b2d' d='M0 0h16v16H0z'/%3E%3Cpath fill='%23cfe8d2' d='M3 4h10v2H3zm0 6h7v2H3z'/%3E%3C/svg%3E">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <header>
+    <h1><img src="/logo.svg" alt="" width="28" height="28">intiplog</h1>
+    <label class="search">
+      <input id="filter" type="search" placeholder="Filter" aria-label="Filter baris" aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
+      <kbd>/</kbd>
+    </label>
+    <button id="pause" type="button" aria-pressed="false" aria-keyshortcuts="P"><span id="pause-label">Jeda</span> <kbd>P</kbd></button>
+    <button id="clear" type="button" aria-keyshortcuts="C">Bersihkan layar <kbd>C</kbd></button>
+  </header>
   <nav aria-label="Sumber log">
-    <h1>intiplog</h1>
     <ul id="sources"></ul>
   </nav>
   <main>
-    <header>
-      <div class="title">
-        <h2 id="name">Memuat sumber log…</h2>
-        <p id="status" role="status"></p>
-      </div>
-      <input id="filter" type="search" placeholder="Filter baris" aria-label="Filter baris" autocomplete="off" spellcheck="false">
-      <button id="pause" type="button">Jeda</button>
-      <button id="clear" type="button">Bersihkan layar</button>
-    </header>
-    <div id="paper" tabindex="0" role="region" aria-label="Isi log">
+    <div class="tabs"><h2 id="name">Memuat sumber log…</h2></div>
+    <div id="paper" tabindex="0" role="region" aria-label="Isi log, pakai panah atas dan bawah untuk memilih baris">
       <div id="lines"></div>
       <p id="empty"></p>
     </div>
     <button id="latest" type="button" hidden>Ke baris terbaru</button>
   </main>
+  <aside id="detail" aria-label="Detail baris" hidden>
+    <div class="detail-head">
+      <h2 id="detail-title"></h2>
+      <button id="detail-close" type="button" aria-keyshortcuts="Escape">Tutup <kbd>Esc</kbd></button>
+    </div>
+    <dl id="detail-info"></dl>
+    <pre id="detail-text"></pre>
+    <button id="copy" type="button">Salin baris</button>
+  </aside>
+  <footer>
+    <span id="status" role="status"></span>
+    <span id="rate"></span>
+    <span id="errors"></span>
+    <span id="warnings"></span>
+    <span id="total"></span>
+  </footer>
 </body>
 </html>
