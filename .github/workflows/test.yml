@@ -1,0 +1,44 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 24]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node --test test.js
+
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: shellcheck install.sh
+      - name: Pasang, lalu cek service dan sumber log
+        run: |
+          sudo ./install.sh | grep -v '^Password'
+          sudo intiplog status
+          sudo intiplog search "Seluruh sistem" intiplog 1h | tail -n 3
+      - name: Pasang ulang tanpa mengubah config
+        run: |
+          before=$(sudo sha256sum /etc/intiplog/config.json)
+          sudo ./install.sh
+          test "$before" = "$(sudo sha256sum /etc/intiplog/config.json)"
+          sudo intiplog status
+      - name: Hapus
+        run: |
+          sudo ./install.sh uninstall
+          test ! -e /opt/intiplog
+          test ! -e /usr/local/bin/intiplog

@@ -3,13 +3,12 @@ const http = require('node:http');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 const { createHash, timingSafeEqual } = require('node:crypto');
+const { follow, search, LEVELS, RANGES } = require('./logs.js');
 const { sendMessage, createAlerts } = require('./notify.js');
 
-const HISTORY = '200';
 const MAX_STREAMS = 30;
-const MAX_LINE = 64 * 1024;
+const MAX_SEARCHES = 3;
 const MAX_FAILURES = 10;
 const BLOCK_MS = 5 * 60 * 1000;
 const MAX_TRACKED = 10000;
@@ -48,58 +47,6 @@ function validateConfig(c) {
 }
 
 const loadConfig = (file) => validateConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
-
-function command(source, history = HISTORY) {
-  if (source.file) return ['tail', ['-n', history, '-F', '--', source.file]];
-  const args = ['-f', '-n', history, '-o', 'json', '--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER'];
-  if (source.unit !== '*') args.push(`--unit=${source.unit}`);
-  return ['journalctl', args];
-}
-
-function guessLevel(text) {
-  if (/\b(error|err|fatal|panic|critical|crit|emerg|alert|failed|exception)\b/i.test(text)) return 'error';
-  if (/\b(warning|warn)\b/i.test(text)) return 'warn';
-  return '';
-}
-
-const clean = (text) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
-
-function parseFileLine(line) {
-  const text = clean(line);
-  return { text, level: guessLevel(text) };
-}
-
-function parseJournalLine(line) {
-  let e;
-  try { e = JSON.parse(line); } catch { return parseFileLine(line); }
-  // journald mengirim pesan non-UTF-8 sebagai array byte, dan null bila terlalu besar.
-  const raw = Array.isArray(e.MESSAGE) ? Buffer.from(e.MESSAGE).toString() : e.MESSAGE;
-  const text = clean(String(raw ?? '(pesan terlalu besar untuk ditampilkan)'));
-  const priority = Number(e.PRIORITY ?? 6);
-  const level = priority <= 3 ? 'error' : priority === 4 ? 'warn' : guessLevel(text);
-  return { time: Math.floor(Number(e.__REALTIME_TIMESTAMP) / 1000), app: e.SYSLOG_IDENTIFIER, text, level };
-}
-
-// Mengikuti satu sumber log. Dipakai oleh web dan CLI.
-function follow(source, { onLines, onNotice, onEnd, history }) {
-  const [cmd, args] = command(source, history);
-  const parse = source.file ? parseFileLine : parseJournalLine;
-  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } });
-
-  let rest = '';
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    const lines = (rest + chunk).split('\n');
-    rest = lines.pop();
-    if (rest.length > MAX_LINE) { lines.push(rest); rest = ''; }
-    if (lines.length) onLines(lines.map(parse));
-  });
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (text) => onNotice(text.trim()));
-  child.on('error', (err) => onNotice(`${cmd} tidak bisa dijalankan: ${err.message}`));
-  child.on('close', onEnd);
-  return child;
-}
 
 function stream(source, res) {
   res.writeHead(200, {
@@ -149,6 +96,7 @@ function createServer(config) {
     return timingSafeEqual(given, expected) && scheme.toLowerCase() === 'basic';
   };
   let streams = 0;
+  let searches = 0;
   const failures = new Map();
   const isBlocked = (key) => {
     const entry = failures.get(key);
@@ -192,13 +140,28 @@ function createServer(config) {
       return send(200, fs.readFileSync(path.join(__dirname, 'public', file)), type);
     }
     if (pathname === '/api/sources') {
-      const list = config.sources.map((s) => ({ name: s.name, detail: s.file || (s.unit === '*' ? 'semua journal' : s.unit) }));
+      const list = config.sources.map((s) => ({ name: s.name, detail: s.file || (s.unit === '*' ? 'semua journal' : s.unit), isFile: Boolean(s.file) }));
       return send(200, JSON.stringify(list), 'application/json');
     }
-    if (pathname === '/api/stream') {
-      const name = new URLSearchParams(query).get('source');
+    if (pathname === '/api/stream' || pathname === '/api/search') {
+      const params = new URLSearchParams(query);
+      const name = params.get('source');
       const source = config.sources.find((s) => s.name === name);
       if (!source) return send(404, 'Sumber log tidak terdaftar di config.');
+      if (pathname === '/api/search') {
+        const range = params.get('range') || 'all';
+        if (!Object.hasOwn(RANGES, range)) return send(400, 'Rentang waktu tidak dikenal.');
+        const level = params.get('level') || 'all';
+        if (!Object.hasOwn(LEVELS, level)) return send(400, 'Level tidak dikenal.');
+        if (searches >= MAX_SEARCHES) return send(503, 'Masih ada pencarian lain yang berjalan. Coba lagi sebentar.');
+        searches++;
+        const stop = new AbortController();
+        res.on('close', () => stop.abort());
+        search(source, { word: params.get('q') || '', level, range, signal: stop.signal })
+          .then((result) => send(200, JSON.stringify(result), 'application/json'), (err) => send(500, `Pencarian gagal: ${err.message}`))
+          .finally(() => searches--);
+        return;
+      }
       if (streams >= MAX_STREAMS) return send(503, 'Terlalu banyak log yang sedang dibuka.');
       streams++;
       res.on('close', () => streams--);
@@ -238,4 +201,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { createServer, validateConfig, loadConfig, follow, command, parseFileLine, parseJournalLine };
+module.exports = { createServer, validateConfig, loadConfig };

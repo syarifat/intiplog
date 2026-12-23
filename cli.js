@@ -1,10 +1,13 @@
 'use strict';
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const readline = require('node:readline/promises');
+const { randomBytes } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { telegram, sendMessage } = require('./notify.js');
-const { loadConfig, validateConfig, follow } = require('./server.js');
+const { loadConfig, validateConfig } = require('./server.js');
+const { follow, search, LEVELS, RANGES } = require('./logs.js');
 
 const INSTALLED = '/etc/intiplog/config.json';
 const CONFIG = process.env.INTIPLOG_CONFIG || INSTALLED;
@@ -15,6 +18,12 @@ const HELP = `Lihat log realtime di terminal.
   intiplog <sumber>     langsung buka, pakai nomor atau nama
   intiplog --help       tampilkan bantuan ini
   intiplog --version    tampilkan nomor versi
+  intiplog status       cek service, sumber log, dan Telegram
+
+Tambahkan --error atau --warning untuk menampilkan level itu ke atas saja.
+
+Cari log lama:
+  intiplog search <nama> <kata> [1h|24h|7d|all]
 
 Atur sumber log:
   intiplog add <nama> <file atau service>
@@ -24,13 +33,18 @@ Notifikasi error ke Telegram:
   intiplog telegram             sambungkan bot
   intiplog notify <nama> on     nyalakan untuk satu sumber, off untuk mematikan
 
+Atur web:
+  intiplog password             ganti password
+  intiplog lan <on atau off>    buka atau tutup akses dari jaringan lokal
+
 Tombol saat log terbuka:
   1-9  pindah sumber      /  filter      p  jeda atau lanjut
-  c    bersihkan layar    q  keluar
+  c    bersihkan layar    e  pilih level  q  keluar
 
 Contoh:
   sudo intiplog 2
   sudo intiplog "Nginx error" | grep timeout
+  sudo intiplog search SSH "Failed password" 7d
   sudo intiplog add "Nginx error" /var/log/nginx/error.log
   sudo intiplog add Nginx nginx
   sudo intiplog remove Nginx
@@ -56,6 +70,9 @@ let current = null;
 let child = null;
 let filter = '';
 let paused = false;
+let withDate = false;
+let level = 'all';
+const LEVEL_LABELS = { all: 'semua level', warn: 'error dan warning', error: 'error saja' };
 let waiting = [];
 let typing = null; // isi kolom filter saat sedang diketik
 
@@ -67,17 +84,18 @@ function findSource(wanted) {
   return sources.find((s) => s.name.toLowerCase() === wanted.toLowerCase()) || (/^\d+$/.test(wanted) && sources[wanted - 1]);
 }
 
-function checkTarget(target) {
-  if (!target.startsWith('/')) {
-    if (target.includes('*')) return;
-    if (spawnSync('systemctl', ['cat', '--', target]).status !== 0) fail(`Service "${safe(target)}" tidak ada. Untuk file, tulis path lengkapnya, diawali garis miring.`);
-    return;
+// Alasan sebuah sumber tidak bisa dibaca service, atau null kalau aman.
+function sourceProblem({ unit, file }) {
+  if (unit) {
+    if (unit.includes('*') || spawnSync('systemctl', ['cat', '--', unit]).status === 0) return null;
+    return `Service "${safe(unit)}" tidak ada. Untuk file, tulis path lengkapnya, diawali garis miring.`;
   }
-  if (/^\/(var\/)?tmp\//.test(target)) fail('File di /tmp tidak terlihat oleh service intiplog. Pindahkan ke /var/log.');
-  if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) fail(`File tidak ditemukan: ${safe(target)}`);
-  if (spawnSync('runuser', ['-u', 'intiplog', '--', 'test', '-r', target]).status !== 0) {
-    fail(`User intiplog tidak punya izin membaca ${safe(target)}.\nCara memperbaikinya ada di README, bagian "Kalau ada masalah".`);
+  if (/^\/(var\/)?tmp\//.test(file)) return 'File di /tmp tidak terlihat oleh service intiplog. Pindahkan ke /var/log.';
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return `File tidak ditemukan: ${safe(file)}`;
+  if (spawnSync('runuser', ['-u', 'intiplog', '--', 'test', '-r', file]).status !== 0) {
+    return `User intiplog tidak punya izin membaca ${safe(file)}.\nCara memperbaikinya ada di README, bagian "Kalau ada masalah".`;
   }
+  return null;
 }
 
 function saveConfig(changes) {
@@ -94,6 +112,20 @@ function saveConfig(changes) {
   if (CONFIG === INSTALLED && spawnSync('systemctl', ['try-restart', 'intiplog']).status !== 0) {
     fail('Config tersimpan, tapi service gagal di-restart. Lihat: sudo journalctl -u intiplog -n 20');
   }
+}
+
+async function searchOld([, name, word, range]) {
+  const source = findSource(name);
+  if (!source) fail(`Sumber "${safe(name)}" tidak ada. Pilihannya:\n${sourceList()}`);
+  if (range && !Object.hasOwn(RANGES, range)) fail(`Rentang waktu tidak dikenal. Pilihannya: ${Object.keys(RANGES).join(', ')}`);
+  if (range && source.file) fail('Rentang waktu hanya berlaku untuk log systemd. Untuk file, semua isinya dicari, termasuk hasil rotasi.');
+  const { items, notes } = await search(source, { word, level, range: range || '24h' });
+  withDate = true;
+  items.forEach(show);
+  for (const note of notes) console.error(dim(safe(note)));
+  if (items.length) return;
+  console.error(source.file ? 'Tidak ada yang cocok.' : `Tidak ada yang cocok dalam rentang ${range || '24h'}.`);
+  process.exitCode = 1;
 }
 
 function setNotify(existing, value) {
@@ -127,6 +159,74 @@ async function setupTelegram() {
   print(`\nTersambung, pesan percobaan sudah dikirim. Sekarang pilih sumber yang mau dipantau:\n${sourceList()}\n\nContoh: sudo intiplog notify "${safe(sources[0].name)}" on`);
 }
 
+const isLocal = (host) => ['127.0.0.1', '::1', 'localhost'].includes(host);
+
+function webAddresses({ host, port }) {
+  if (host !== '0.0.0.0' && host !== '::') return [`http://${host.includes(':') ? `[${host}]` : host}:${port}`];
+  return Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal).map((i) => `http://${i.address}:${port}`);
+}
+
+// Tanpa password pun server yang sehat pasti menjawab 401, atau 429 kalau alamat ini sedang ditahan.
+function webAnswers({ host, port }) {
+  const target = { '0.0.0.0': '127.0.0.1', '::': '::1' }[host] || host;
+  return new Promise((resolve) => {
+    const req = http.get({ host: target, port, timeout: 3000 }, (res) => { res.resume(); resolve([401, 429].includes(res.statusCode)); });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+  });
+}
+
+async function showStatus() {
+  const config = loadConfig(CONFIG);
+  const report = (ok, label, detail) => {
+    if (!ok) process.exitCode = 1;
+    print(`  ${ok ? color('92', 'ok   ') : red('gagal')}  ${label}${detail ? `  ${dim(detail)}` : ''}`);
+  };
+  print(`${color('1', `intiplog ${require('./package.json').version}`)}\n`);
+  const active = spawnSync('systemctl', ['is-active', '--quiet', 'intiplog']).status === 0;
+  report(active, 'Service', active ? '' : 'lihat: sudo journalctl -u intiplog -n 20');
+  report(await webAnswers(config), 'Web', `${webAddresses(config).join(', ')}${isLocal(config.host) ? ' (hanya dari server ini)' : ''}`);
+
+  print('\nSumber log');
+  for (const source of sources) {
+    const problem = sourceProblem(source);
+    report(!problem, safe(source.name), problem ? problem.split('\n')[0] : source.notify ? 'notifikasi aktif' : '');
+  }
+
+  print('\nTelegram');
+  if (!config.telegram) return print(dim('  belum disambungkan'));
+  try {
+    report(true, `@${safe((await telegram(config.telegram.token, 'getMe')).username)}`);
+  } catch (err) {
+    report(false, 'Bot', err.message);
+  }
+}
+
+async function setPassword() {
+  // terminal: false supaya stty yang mengatur tampil atau tidaknya ketikan.
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  const echo = (state) => spawnSync('stty', [state], { stdio: ['inherit', 'ignore', 'ignore'] });
+  process.on('exit', () => echo('echo'));
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+  rl.on('close', () => process.exit(1));
+  echo('-echo');
+  const typed = await rl.question('Password baru, minimal 12 karakter (kosongkan untuk dibuatkan acak): ');
+  print('');
+  if (typed && typed.length < 12) fail('Password minimal 12 karakter. Tidak ada yang diubah.');
+  if (typed && typed !== await rl.question('Ketik sekali lagi: ')) fail('\nPassword tidak sama. Tidak ada yang diubah.');
+  const password = typed || randomBytes(15).toString('base64url');
+  saveConfig({ password });
+  print(`\nPassword untuk user "${safe(loadConfig(CONFIG).username)}" sudah diganti.${typed ? '' : ` Password baru: ${password}`}`);
+}
+
+function setLan(value) {
+  if (!['on', 'off'].includes(value)) fail('Tulis: sudo intiplog lan on, atau: sudo intiplog lan off');
+  saveConfig({ host: value === 'on' ? '0.0.0.0' : '127.0.0.1' });
+  const addresses = webAddresses(loadConfig(CONFIG)).join(', ');
+  if (value === 'off') return print(`Web sekarang hanya bisa dibuka dari server ini: ${addresses}`);
+  print(`Web sekarang bisa dibuka dari jaringan: ${addresses}\nTanpa HTTPS, password dan isi log tidak terenkripsi. Pakai hanya di jaringan yang kamu percaya.`);
+}
+
 function editSources([action, name, target]) {
   const existing = findSource(name);
   if (action !== 'add' && !existing) fail(`Sumber "${safe(name)}" tidak ada. Pilihannya:\n${sourceList()}`);
@@ -136,18 +236,21 @@ function editSources([action, name, target]) {
     return print(`Sumber "${safe(existing.name)}" dihapus dari daftar. Log aslinya tidak disentuh.`);
   }
   if (sources.some((s) => s.name.toLowerCase() === name.toLowerCase())) fail(`Nama "${safe(name)}" sudah dipakai.`);
-  if (CONFIG === INSTALLED) checkTarget(target);
-  saveConfig({ sources: [...sources, target.startsWith('/') ? { name, file: target } : { name, unit: target }] });
+  const source = target.startsWith('/') ? { name, file: target } : { name, unit: target };
+  const problem = CONFIG === INSTALLED && sourceProblem(source);
+  if (problem) fail(problem);
+  saveConfig({ sources: [...sources, source] });
   print(`Sumber "${safe(name)}" ditambahkan. Muat ulang halaman web, atau buka dengan: sudo intiplog ${sources.length + 1}`);
 }
 
-function show({ time, app, text, level }) {
-  const clock = time ? new Date(time).toLocaleTimeString('en-GB') : '';
+function show({ time, app, text, level: own }) {
+  if (!LEVELS[level].includes(own)) return;
+  const clock = time ? new Date(time).toLocaleString('sv-SE').slice(withDate ? 0 : 11) : '';
   const name = app ? `${safe(app)}:` : '';
   const body = safe(text);
-  if (![clock, level, name, body].filter(Boolean).join(' ').toLowerCase().includes(filter.toLowerCase())) return;
-  const mark = level === 'error' ? red('●') : level === 'warn' ? yellow('◆') : ' ';
-  const paint = level === 'error' ? red : level === 'warn' ? yellow : (t) => t;
+  if (![clock, own, name, body].filter(Boolean).join(' ').toLowerCase().includes(filter.toLowerCase())) return;
+  const mark = own === 'error' ? red('●') : own === 'warn' ? yellow('◆') : ' ';
+  const paint = own === 'error' ? red : own === 'warn' ? yellow : (t) => t;
   print([interactive && mark, clock && dim(clock), name && dim(name), paint(body)].filter(Boolean).join(' '));
 }
 
@@ -163,8 +266,8 @@ function open(source) {
   waiting = [];
   paused = false;
   if (interactive) {
-    print(`\n${color('1', safe(source.name))}${filter ? `, filter: ${yellow(filter)}` : ''}`);
-    print(dim('1-9 pindah   / filter   p jeda   c bersihkan   q keluar'));
+    print(`\n${color('1', safe(source.name))}${level === 'all' ? '' : `, ${yellow(LEVEL_LABELS[level])}`}${filter ? `, filter: ${yellow(filter)}` : ''}`);
+    print(dim('1-9 pindah   / filter   e level   p jeda   c bersihkan   q keluar'));
   }
   const mine = follow(source, {
     onLines: (items) => {
@@ -209,6 +312,9 @@ function onKey(input) {
   if (key === '/') {
     typing = '';
     typeFilter('');
+  } else if (key === 'e') {
+    level = { all: 'warn', warn: 'error', error: 'all' }[level];
+    open(current);
   } else if (key === 'p') {
     paused = !paused;
     print(dim(paused ? 'Dijeda. Tekan p untuk lanjut.' : `Lanjut, ${waiting.length} baris baru.`));
@@ -218,7 +324,12 @@ function onKey(input) {
   }
 }
 
-const args = process.argv.slice(2);
+const args = process.argv.slice(2).filter((arg) => {
+  if (arg === '--error') level = 'error';
+  else if (arg === '--warning') level = 'warn';
+  else return true;
+  return false;
+});
 if (args[0] === '--version' || args[0] === '-v') {
   print(`intiplog ${require('./package.json').version}`);
   process.exit(0);
@@ -229,12 +340,17 @@ if (args.includes('--help') || args.includes('-h')) {
 }
 const usage = {
   __proto__: null,
+  search: 'intiplog search <nama> <kata> [1h|24h|7d|all]',
   add: 'intiplog add <nama> <file atau service>',
   remove: 'intiplog remove <nama>',
   notify: 'intiplog notify <nama> <on atau off>',
   telegram: 'intiplog telegram',
+  status: 'intiplog status',
+  password: 'intiplog password',
+  lan: 'intiplog lan <on atau off>',
 }[args[0]];
-if (usage && args.length !== usage.split(' <').length) fail(`Cara pakai: sudo ${usage}\nNama yang memakai spasi harus diapit tanda kutip.`);
+const needed = usage?.split(' <').length;
+if (usage && args.length !== needed && !(usage.includes('[') && args.length === needed + 1)) fail(`Cara pakai: sudo ${usage}\nNama yang memakai spasi harus diapit tanda kutip.`);
 if (!usage && args.length > 1) fail('Tulis satu sumber saja. Nama yang memakai spasi harus diapit tanda kutip.');
 
 try {
@@ -268,8 +384,14 @@ function view(wanted) {
 
 if (!usage) {
   view(args[0]);
+} else if (args[0] === 'search') {
+  process.stdout.on('error', () => process.exit(0)); // misalnya: intiplog search ... | head
+  searchOld(args).catch((err) => fail(`Pencarian gagal: ${err.message}`));
 } else {
   if (CONFIG === INSTALLED && process.getuid() !== 0) fail(`Mengubah config butuh sudo: sudo intiplog ${args[0]} ...`);
   if (args[0] === 'telegram') setupTelegram().then(() => process.exit(0), (err) => fail(`Gagal: ${err.message}`));
+  else if (args[0] === 'status') showStatus().catch((err) => fail(`Gagal: ${err.message}`));
+  else if (args[0] === 'password') setPassword().then(() => process.exit(0), (err) => fail(`Gagal: ${err.message}`));
+  else if (args[0] === 'lan') setLan(args[1]);
   else editSources(args);
 }

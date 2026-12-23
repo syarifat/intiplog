@@ -8,10 +8,11 @@
 
 ![Node.js 18+](https://img.shields.io/badge/Node.js-18%2B-5a35c9)
 ![Tanpa dependency npm](https://img.shields.io/badge/dependency_npm-0-5a35c9)
+[![Test](https://github.com/syarifat/intiplog/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/syarifat/intiplog/actions/workflows/test.yml)
 [![Versi terbaru](https://img.shields.io/github/v/release/syarifat/intiplog?label=versi&color=5a35c9)](https://github.com/syarifat/intiplog/releases)
 [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-5a35c9)](LICENSE)
 
-[Pasang](#pasang) · [Buka di browser](#buka-di-browser) · [Pakai di terminal](#pakai-di-terminal) · [Atur sumber log](#atur-sumber-log) · [Notifikasi Telegram](#notifikasi-telegram) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
+[Pasang](#pasang) · [Pasang lewat AI](#pasang-lewat-ai) · [Buka di browser](#buka-di-browser) · [Pakai di terminal](#pakai-di-terminal) · [Atur sumber log](#atur-sumber-log) · [Cari log lama](#cari-log-lama) · [Notifikasi Telegram](#notifikasi-telegram) · [Shortcut](#shortcut-keyboard) · [Keamanan](#keamanan) · [Kalau ada masalah](#kalau-ada-masalah)
 
 <img src="docs/tampilan.jpg" alt="Tampilan intiplog: daftar sumber log di kiri, isi log di tengah, detail baris error di kanan">
 
@@ -29,8 +30,10 @@ Untuk melihat log, biasanya kamu harus masuk lewat SSH, mengingat nama service a
 - **Web dan terminal.** Buka lewat browser, atau ketik `intiplog` di server.
 - **Dua jenis sumber.** Bisa membaca log service systemd (journald) dan file log biasa.
 - **Bergaya debugger.** Ada nomor baris, penanda error dan warning, serta panel detail untuk baris yang dipilih.
-- **Mudah dicari.** Filter teks, dan warna untuk method, kode HTTP, IP, dan durasi.
+- **Mudah dicari.** Filter teks dan level, dan warna untuk method, kode HTTP, IP, dan durasi.
 - **Cepat dari keyboard.** Semua aksi utama punya [shortcut](#shortcut-keyboard).
+- **Cari log lama.** Termasuk isi file yang sudah dirotasi dan dikompres.
+- **Bisa diunduh.** Simpan baris yang tampil sebagai file `.txt`.
 - **Notifikasi Telegram.** Dapat pesan saat ada error, dirangkum supaya tidak membanjiri HP.
 - **Tahan rotasi log.** Tetap mengikuti file setelah logrotate bekerja.
 - **Terkunci.** Wajib login, tebakan password dibatasi, dan hanya log yang kamu daftarkan yang bisa dibuka.
@@ -66,7 +69,24 @@ Password : (password acak)
 Dari terminal: sudo intiplog
 ```
 
-Kalau lupa, lihat lagi di `/etc/intiplog/config.json`.
+Kalau lupa, lihat lagi di `/etc/intiplog/config.json`, atau ganti dengan `sudo intiplog password`.
+
+**4. Cek hasilnya.** Perintah ini memeriksa service, web, sumber log, dan Telegram:
+
+```bash
+sudo intiplog status
+```
+
+## Pasang lewat AI
+
+Kalau kamu memakai AI coding agent yang punya akses ke server, tempel ini:
+
+```
+Pasang intiplog di server ini. Ikuti panduan di
+https://raw.githubusercontent.com/syarifat/intiplog/main/AGENTS.md
+```
+
+[Panduannya](AGENTS.md) berisi langkah pemasangan dan pengecekan. Di dalamnya juga ada aturan supaya AI tidak menampilkan password di chat, dan tidak membuka akses ke jaringan tanpa kamu minta.
 
 ## Buka di browser
 
@@ -88,13 +108,11 @@ ssh -L 7070:127.0.0.1:7070 user@ip-server
 
 ### Jaringan lokal
 
-Ubah `host` di `/etc/intiplog/config.json` menjadi `"0.0.0.0"`, lalu restart:
-
 ```bash
-sudo systemctl restart intiplog
+sudo intiplog lan on
 ```
 
-Setelah itu buka `http://ip-server:7070`.
+Alamat yang bisa dibuka akan ditampilkan. Untuk menutupnya lagi, jalankan `sudo intiplog lan off`. Kalau server memakai firewall, port 7070 perlu dibuka juga.
 
 > [!WARNING]
 > Tanpa HTTPS, password dan isi log lewat di jaringan tanpa enkripsi. Lakukan ini hanya di jaringan yang kamu percaya.
@@ -146,12 +164,18 @@ sudo intiplog 2
 sudo intiplog "Nginx error"
 ```
 
-Saat log terbuka, tekan <kbd>1</kbd> sampai <kbd>9</kbd> untuk pindah sumber, <kbd>/</kbd> untuk filter, <kbd>P</kbd> untuk jeda, <kbd>C</kbd> untuk membersihkan layar, dan <kbd>Q</kbd> untuk keluar. Untuk menghapus filter, tekan <kbd>/</kbd> lalu <kbd>Enter</kbd>.
+Saat log terbuka, tekan <kbd>1</kbd> sampai <kbd>9</kbd> untuk pindah sumber, <kbd>/</kbd> untuk filter, <kbd>E</kbd> untuk memilih level, <kbd>P</kbd> untuk jeda, <kbd>C</kbd> untuk membersihkan layar, dan <kbd>Q</kbd> untuk keluar. Untuk menghapus filter, tekan <kbd>/</kbd> lalu <kbd>Enter</kbd>.
 
 Hasilnya juga bisa disambung ke perintah lain:
 
 ```bash
 sudo intiplog "Nginx error" | grep timeout
+```
+
+Tambahkan `--error` untuk menampilkan error saja, atau `--warning` untuk error dan warning:
+
+```bash
+sudo intiplog 1 --error
 ```
 
 <details>
@@ -186,7 +210,7 @@ Setelah itu muat ulang halaman web.
 
 ### Edit config langsung
 
-Untuk mengganti port, username, password, atau urutan sumber, buka config:
+Untuk mengganti port, username, atau urutan sumber, buka config:
 
 ```bash
 sudo nano /etc/intiplog/config.json
@@ -220,6 +244,24 @@ Terapkan perubahan:
 ```bash
 sudo systemctl restart intiplog
 ```
+
+## Cari log lama
+
+Di web, tekan <kbd>S</kbd> atau buka tab **Cari log lama**. Isi kata yang dicari, lalu tekan <kbd>Enter</kbd>.
+
+Di terminal:
+
+```bash
+sudo intiplog search "Nginx error" timeout
+sudo intiplog search SSH "Failed password" 7d
+```
+
+| Sumber | Yang dicari |
+|---|---|
+| Log systemd | Rentang waktu pilihan: `1h`, `24h`, `7d`, atau `all`. Awalnya `24h` |
+| File log | Seluruh isi file, ditambah hasil rotasinya: `app.log.1`, `app.log.2.gz`, `app.log-20260101.gz`, dan sejenisnya |
+
+Huruf besar dan kecil dianggap sama. Yang tampil paling banyak 1000 hasil terbaru, dan pencarian berhenti setelah 20 detik.
 
 ## Notifikasi Telegram
 
@@ -257,6 +299,9 @@ Berlaku di versi web. Tombol versi terminal ada di [Pakai di terminal](#pakai-di
 |---|---|
 | <kbd>1</kbd> sampai <kbd>9</kbd> | Pindah sumber log |
 | <kbd>/</kbd> | Filter baris |
+| <kbd>E</kbd> | Semua level, error dan warning, atau error saja |
+| <kbd>S</kbd> | Cari log lama |
+| <kbd>D</kbd> | Unduh baris yang tampil |
 | <kbd>P</kbd> | Jeda atau lanjutkan |
 | <kbd>C</kbd> | Bersihkan layar (file log tidak dihapus) |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Pilih baris dan lihat detailnya |
@@ -290,6 +335,8 @@ sudo ./install.sh uninstall
 ```
 
 ## Kalau ada masalah
+
+Mulai dari `sudo intiplog status`, yang menunjukkan bagian mana yang bermasalah.
 
 <details>
 <summary><b>Service tidak jalan</b></summary>

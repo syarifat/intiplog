@@ -1,6 +1,6 @@
 {
   "name": "intiplog",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Lihat log server Linux secara realtime lewat browser atau terminal",
   "license": "MIT",
   "private": true,

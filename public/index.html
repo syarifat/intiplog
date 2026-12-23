@@ -16,6 +16,7 @@
       <input id="filter" type="search" placeholder="Filter" aria-label="Filter baris" aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
       <kbd>/</kbd>
     </label>
+    <button id="level" type="button" aria-keyshortcuts="E"><span id="level-label">Semua level</span> <kbd>E</kbd></button>
     <button id="pause" type="button" aria-pressed="false" aria-keyshortcuts="P"><span id="pause-label">Jeda</span> <kbd>P</kbd></button>
     <button id="clear" type="button" aria-keyshortcuts="C">Bersihkan layar <kbd>C</kbd></button>
   </header>
@@ -23,7 +24,22 @@
     <ul id="sources"></ul>
   </nav>
   <main>
-    <div class="tabs"><h2 id="name">Memuat sumber log…</h2></div>
+    <div class="tabs">
+      <h2><button id="tab-live" type="button" aria-current="true"><span id="name">Memuat sumber log…</span></button></h2>
+      <button id="tab-search" type="button" aria-keyshortcuts="S">Cari log lama <kbd>S</kbd></button>
+      <button id="download" type="button" aria-keyshortcuts="D">Unduh <kbd>D</kbd></button>
+    </div>
+    <form id="search" hidden>
+      <input id="word" type="search" placeholder="Kata yang dicari" aria-label="Kata yang dicari" autocomplete="off" spellcheck="false">
+      <select id="range" aria-label="Rentang waktu">
+        <option value="1h">1 jam terakhir</option>
+        <option value="24h" selected>24 jam terakhir</option>
+        <option value="7d">7 hari terakhir</option>
+        <option value="all">Semua waktu</option>
+      </select>
+      <span id="file-scope">Termasuk file hasil rotasi</span>
+      <button type="submit">Cari</button>
+    </form>
     <div id="paper" tabindex="0" role="region" aria-label="Isi log, pakai panah atas dan bawah untuk memilih baris">
       <div id="lines"></div>
       <p id="empty"></p>

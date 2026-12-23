@@ -4,9 +4,11 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { spawn, spawnSync } = require('node:child_process');
 const { createAlerts } = require('./notify.js');
-const { createServer, validateConfig, command, parseFileLine, parseJournalLine } = require('./server.js');
+const { createServer, validateConfig } = require('./server.js');
+const { command, parseFileLine, parseJournalLine, search } = require('./logs.js');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'intiplog-'));
 const file = path.join(dir, 'app.log');
@@ -161,6 +163,80 @@ test('notifikasi dirangkum, diberi jeda, dan dikirim ulang kalau gagal', async (
   await wait(150);
   assert.equal(sent.length, 2);
   assert.match(sent[1], /^2 error di App/);
+});
+
+test('mencari di file aktif dan hasil rotasinya, tanpa mengikuti symlink', async () => {
+  const old = path.join(dir, 'lama');
+  fs.mkdirSync(old);
+  const at = (name, content, age) => {
+    const target = path.join(old, name);
+    fs.writeFileSync(target, name.endsWith('.gz') ? zlib.gzipSync(content) : content);
+    fs.utimesSync(target, Date.now() / 1000 - age, Date.now() / 1000 - age);
+  };
+  at('app.log', 'Cocok baru\nlain\ncocok tanpa enter', 0);
+  at('app.log.1', 'COCOK kemarin\n', 100);
+  at('app.log.2.gz', 'cocok minggu lalu\n', 200);
+  at('app.log.3.gz', 'x', 300);
+  fs.writeFileSync(path.join(old, 'app.log.3.gz'), 'bukan gzip');
+  at('app.log.bak', 'cocok jangan dibaca\n', 50);
+  at('rahasia', 'cocok rahasia\n', 0);
+  fs.symlinkSync(path.join(old, 'rahasia'), path.join(old, 'app.log.4'));
+  const source = { name: 'Lama', file: path.join(old, 'app.log') };
+
+  const { items, notes } = await search(source, { word: 'cocok' });
+  assert.deepEqual(items.map((i) => i.text), ['cocok minggu lalu', 'COCOK kemarin', 'Cocok baru', 'cocok tanpa enter']);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /app\.log\.3\.gz/);
+
+  fs.writeFileSync(source.file, Array.from({ length: 5000 }, (_, i) => `banyak ${i}\n`).join(''));
+  const many = await search(source, { word: 'banyak' });
+  assert.equal(many.items.length, 1000);
+  assert.equal(many.items[999].text, 'banyak 4999');
+  assert.match(many.notes[0], /1000 hasil terbaru/);
+
+  fs.writeFileSync(source.file, 'WARN a\nERROR b\ninfo c\n');
+  const levels = async (level) => (await search(source, { word: '', level })).items.map((i) => i.text).filter((t) => !/cocok/i.test(t));
+  assert.deepEqual(await levels('error'), ['ERROR b']);
+  assert.deepEqual(await levels('warn'), ['WARN a', 'ERROR b']);
+  assert.equal((await levels('all')).length, 3);
+
+  const slow = await search(source, { word: 'banyak', timeout: 0 });
+  assert.match(slow.notes.join(), /belum lengkap/);
+});
+
+test('pencarian lewat web dan CLI', async () => {
+  const get = (query) => fetch(`${base}/api/search?${query}`, { headers: auth });
+  assert.equal((await fetch(`${base}/api/search?source=App&q=lama`)).status, 401);
+  assert.equal((await get('source=/etc/passwd&q=root')).status, 404);
+  assert.equal((await get('source=App&range=__proto__')).status, 400);
+  assert.equal((await get('source=App&level=ngawur')).status, 400);
+  const found = await (await get('source=App&q=LAMA')).json();
+  assert.deepEqual(found, { items: [{ text: 'baris lama', level: '' }], notes: [] });
+
+  const conf = path.join(dir, 'cari.json');
+  fs.writeFileSync(conf, JSON.stringify(config));
+  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'cli.js'), 'search', ...args], { env: { ...process.env, INTIPLOG_CONFIG: conf }, encoding: 'utf8' });
+  assert.equal(run('app', 'LAMA').stdout, 'baris lama\n');
+  assert.equal(run('app', 'tidak-ada').status, 1);
+  assert.match(run('app', 'lama', '7d').stderr, /hanya berlaku/);
+  assert.match(run('app').stderr, /Cara pakai/);
+});
+
+test('CLI mengganti password dan akses jaringan', () => {
+  const conf = path.join(dir, 'web.json');
+  fs.writeFileSync(conf, JSON.stringify(config));
+  const run = (input, ...args) => spawnSync(process.execPath, [path.join(__dirname, 'cli.js'), ...args], { input, env: { ...process.env, INTIPLOG_CONFIG: conf }, encoding: 'utf8' });
+  const saved = () => JSON.parse(fs.readFileSync(conf, 'utf8'));
+
+  assert.equal(run('pendek\n', 'password').status, 1);
+  assert.deepEqual(saved(), config);
+  assert.equal(run('\n', 'password').status, 0);
+  assert.match(saved().password, /^[\w-]{20}$/);
+  assert.equal(run('', 'lan', 'on').status, 0);
+  assert.equal(saved().host, '0.0.0.0');
+  assert.equal(run('', 'lan', 'off').status, 0);
+  assert.equal(saved().host, '127.0.0.1');
+  assert.equal(run('', 'lan', 'mungkin').status, 1);
 });
 
 test('membaca format journald', () => {

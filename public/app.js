@@ -17,6 +17,14 @@ let lastNumber = 0;
 let counts = { error: 0, warn: 0 };
 let arrivals = [];
 let liveSince = Infinity;
+let searching = null; // AbortController selama tab pencarian terbuka
+let searchDone = false;
+let level = 'all';
+const LEVELS = {
+  all: { label: 'Semua level', next: 'warn' },
+  warn: { label: 'Error dan warning', next: 'error' },
+  error: { label: 'Error saja', next: 'all' },
+};
 
 function setStatus(text, problem = false) {
   $('status').textContent = text;
@@ -30,10 +38,12 @@ function span(className, text) {
   return el;
 }
 
-const clock = (time) => new Date(time).toLocaleTimeString('en-GB');
+// Log lama bisa berasal dari hari lain, jadi tanggalnya ikut ditampilkan.
+const clock = (time) => new Date(time).toLocaleString('sv-SE').slice(searching ? 0 : 11);
 
-function matches({ time, app, text, level }) {
-  const line = [time && clock(time), level, app && `${app}:`, text].filter(Boolean).join(' ');
+function matches({ time, app, text, level: own, notice }) {
+  if (!notice && level !== 'all' && own !== 'error' && own !== level) return false;
+  const line = [time && clock(time), own, app && `${app}:`, text].filter(Boolean).join(' ');
   return line.toLowerCase().includes($('filter').value.toLowerCase());
 }
 
@@ -137,6 +147,7 @@ function updateEmpty() {
   let text = '';
   if (!lines.querySelector(':scope > :not([hidden])')) {
     if (lines.children.length) text = 'Tidak ada baris yang cocok dengan filter.';
+    else if (searching) text = searchDone ? 'Tidak ada log lama yang cocok.' : 'Isi kata yang dicari, lalu tekan Enter. Kosongkan untuk melihat semua baris.';
     else if (connected) text = 'Belum ada baris. Log baru akan langsung muncul di sini.';
   }
   $('empty').textContent = text;
@@ -191,8 +202,90 @@ function clearScreen() {
   scrollToLatest();
 }
 
+function applyFilter() {
+  for (const row of lines.children) row.hidden = !matches(row.item);
+  updateEmpty();
+  if (following) scrollToLatest();
+}
+
+function cycleLevel() {
+  level = LEVELS[level].next;
+  $('level-label').textContent = LEVELS[level].label;
+  $('level').classList.toggle('active', level !== 'all');
+  if (searching && searchDone) runSearch(); // hasil dibatasi server, jadi harus dicari ulang
+  else applyFilter();
+}
+
+function download() {
+  const rows = [...lines.children].filter((row) => !row.hidden && !row.item.notice);
+  if (!rows.length) return setStatus('Tidak ada baris untuk diunduh');
+  const now = new Date().toLocaleString('sv-SE');
+  const content = rows.map(({ item: { time, app, text, level: own } }) => [
+    time && new Date(time).toLocaleString('sv-SE'), time && own && `[${own}]`, app && `${app}:`, text,
+  ].filter(Boolean).join(' ')).join('\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([`${content}\n`], { type: 'text/plain' }));
+  link.download = `${source.name.replace(/[^\p{L}\p{N}]+/gu, '-')}-${now.replace(/\D+/g, '-')}.txt`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  setStatus(`${rows.length} baris diunduh`);
+}
+
+function showTab(search) {
+  $('search').hidden = !search;
+  $('pause').hidden = search;
+  $('rate').hidden = search;
+  $('tab-live').setAttribute('aria-current', String(!search));
+  $('tab-search').setAttribute('aria-current', String(search));
+}
+
+function openSearch() {
+  if (!source) return;
+  if (!searching) {
+    events.close();
+    connected = false;
+    searching = new AbortController();
+    searchDone = false;
+    setPaused(false);
+    lastNumber = 0;
+    clearScreen();
+    showTab(true);
+    $('range').hidden = source.isFile;
+    $('file-scope').hidden = !source.isFile;
+    setStatus('Pencarian log lama');
+  }
+  $('word').focus();
+}
+
+async function runSearch() {
+  searching.abort();
+  const mine = searching = new AbortController();
+  searchDone = false;
+  lastNumber = 0;
+  clearScreen();
+  $('empty').textContent = 'Mencari…';
+  setStatus('Mencari…');
+  try {
+    const params = new URLSearchParams({ source: source.name, q: $('word').value, level, range: source.isFile ? 'all' : $('range').value });
+    const res = await fetch(`${location.origin}/api/search?${params}`, { signal: mine.signal });
+    if (!res.ok) throw new Error(await res.text());
+    const { items, notes } = await res.json();
+    if (mine !== searching) return;
+    searchDone = true;
+    setStatus(`${items.length} baris ditemukan`);
+    add([...items, ...notes.map((text) => ({ notice: true, text }))]);
+  } catch (err) {
+    if (mine !== searching) return;
+    $('empty').textContent = '';
+    setStatus(err.message, true);
+  }
+}
+
 function open(next) {
   if (events) events.close();
+  if (searching) searching.abort();
+  searching = null;
+  showTab(false);
   source = next;
   connected = false;
   let opened = false;
@@ -247,22 +340,27 @@ $('copy').addEventListener('click', () => {
 });
 $('pause').addEventListener('click', () => setPaused(!paused));
 $('clear').addEventListener('click', clearScreen);
-$('filter').addEventListener('input', () => {
-  for (const row of lines.children) row.hidden = !matches(row.item);
-  updateEmpty();
-  if (following) scrollToLatest();
-});
+$('tab-live').addEventListener('click', () => { if (searching) open(source); });
+$('tab-search').addEventListener('click', openSearch);
+$('search').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
+$('filter').addEventListener('input', applyFilter);
+$('level').addEventListener('click', cycleLevel);
+$('download').addEventListener('click', download);
 
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const typing = e.target.matches('input, select');
   if (e.key === 'Escape') {
-    if (e.target === $('filter')) paper.focus();
+    if (typing) paper.focus();
     else select(null);
     return;
   }
-  if (e.target === $('filter')) return;
+  if (typing) return;
   const key = e.key.toLowerCase();
-  if (key === 'p') $('pause').click();
+  if (key === 'p') { if (!searching) $('pause').click(); }
+  else if (key === 's') openSearch();
+  else if (key === 'e') cycleLevel();
+  else if (key === 'd') download();
   else if (key === 'c') $('clear').click();
   else if (key === '/') $('filter').focus();
   else if (key === 'arrowdown') moveSelection(1);
@@ -294,7 +392,7 @@ setInterval(updateRate, 1000);
         button.setAttribute('aria-keyshortcuts', index + 1);
       }
       button.append(detail);
-      button.addEventListener('click', () => { if (item !== source) open(item); });
+      button.addEventListener('click', () => { if (item !== source || searching) open(item); });
       li.append(button);
       $('sources').append(li);
     }
